@@ -1,11 +1,15 @@
-name: Build & Test Stream Deck
+name: Build & Release Stream Deck
 
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   test-server:
@@ -47,7 +51,44 @@ jobs:
         shell: cmd
         run: |
           "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /out:"windows-app\StreamDeckManager.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Security.dll "windows-app\StreamDeckManager.cs"
+      - name: Package StreamDeck-Windows.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/StreamDeck | Out-Null
+          Copy-Item -Recurse server, public, config, windows-app, package.json, start-windows.bat, open-firewall.bat, setup-adb-windows.ps1, build-android-apk.bat, README.md, REPORT.md dist/StreamDeck/
+          Compress-Archive -Path dist/StreamDeck/* -DestinationPath StreamDeck-Windows.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: StreamDeckManager-Windows
-          path: windows-app/StreamDeckManager.exe
+          path: |
+            windows-app/StreamDeckManager.exe
+            StreamDeck-Windows.zip
+
+  release:
+    needs: [test-server, build-android-apk, build-windows-app]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          NOTES="Stream Deck ${TAG} — Windows PC + Samsung Galaxy Tab S2 (Android 5.0–7.0)\n\n### Downloads\n- **Android (Tab S2 / Android 5.0+):** \`TabStreamDeck.apk\`\n- **Windows PC (Full Bundle):** \`StreamDeck-Windows.zip\` (extract and run \`windows-app\\StreamDeckManager.exe\` or \`start-windows.bat\`)\n- **Windows Tray App Only:** \`StreamDeckManager.exe\`"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              release-artifacts/TabStreamDeck-APK/TabStreamDeck.apk \
+              release-artifacts/StreamDeckManager-Windows/StreamDeckManager.exe \
+              release-artifacts/StreamDeckManager-Windows/StreamDeck-Windows.zip \
+              --clobber
+          else
+            gh release create "$TAG" \
+              release-artifacts/TabStreamDeck-APK/TabStreamDeck.apk \
+              release-artifacts/StreamDeckManager-Windows/StreamDeckManager.exe \
+              release-artifacts/StreamDeckManager-Windows/StreamDeck-Windows.zip \
+              --title "Stream Deck ${TAG}" \
+              --notes "$(printf '%b' "$NOTES")"
+          fi

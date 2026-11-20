@@ -8,6 +8,9 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+
 namespace StreamDeckManager
 {
     public class MainForm : Form
@@ -37,7 +40,7 @@ namespace StreamDeckManager
             pinFile = Path.Combine(dataDir, "pin.dat");
             autoLaunchFile = Path.Combine(dataDir, "autolaunch.flag");
 
-            Text = "Wi-Fi & USB Stream Deck Manager";
+            Text = "Wi-Fi & USB Stream Deck Manager v1.1.0";
             Size = new Size(560, 515);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(15, 19, 28);
