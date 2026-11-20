@@ -1,0 +1,714 @@
+'use strict';
+
+const { spawn, exec } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+// Virtual Key map for Windows keybd_event / SendInput
+const VK_MAP = {
+  CTRL: 0x11,
+  CONTROL: 0x11,
+  LCTRL: 0xa2,
+  RCTRL: 0xa3,
+  ALT: 0x12,
+  MENU: 0x12,
+  LALT: 0xa4,
+  RALT: 0xa5,
+  SHIFT: 0x10,
+  LSHIFT: 0xa0,
+  RSHIFT: 0xa1,
+  WIN: 0x5b,
+  LWIN: 0x5b,
+  RWIN: 0x5c,
+  META: 0x5b,
+  CMD: 0x5b,
+  ENTER: 0x0d,
+  RETURN: 0x0d,
+  TAB: 0x09,
+  ESC: 0x1b,
+  ESCAPE: 0x1b,
+  SPACE: 0x20,
+  BACKSPACE: 0x08,
+  BKSP: 0x08,
+  DEL: 0x2e,
+  DELETE: 0x2e,
+  INS: 0x2d,
+  INSERT: 0x2d,
+  HOME: 0x24,
+  END: 0x23,
+  PGUP: 0x21,
+  PAGEUP: 0x21,
+  PGDN: 0x22,
+  PAGEDOWN: 0x22,
+  UP: 0x26,
+  DOWN: 0x28,
+  LEFT: 0x25,
+  RIGHT: 0x27,
+  CAPSLOCK: 0x14,
+  NUMLOCK: 0x90,
+  SCROLLLOCK: 0x91,
+  PRINTSCREEN: 0x2c,
+  PRTSC: 0x2c,
+  PAUSE: 0x13,
+  APPS: 0x5d,
+  PLUS: 0xbb,
+  '=': 0xbb,
+  MINUS: 0xbd,
+  '-': 0xbd,
+  ',': 0xbc,
+  COMMA: 0xbc,
+  '.': 0xbe,
+  PERIOD: 0xbe,
+  '/': 0xbf,
+  SLASH: 0xbf,
+  ';': 0xba,
+  SEMICOLON: 0xba,
+  "'": 0xde,
+  QUOTE: 0xde,
+  '[': 0xdb,
+  ']': 0xdd,
+  '\\': 0xdc,
+  '`': 0xc0,
+  TILDE: 0xc0,
+  VOLUME_MUTE: 0xad,
+  VOLUME_DOWN: 0xae,
+  VOLUME_UP: 0xaf,
+  MEDIA_NEXT: 0xb0,
+  MEDIA_PREV: 0xb1,
+  MEDIA_STOP: 0xb2,
+  MEDIA_PLAY_PAUSE: 0xb3,
+};
+
+for (let i = 1; i <= 24; i++) {
+  VK_MAP[`F${i}`] = 0x6f + i;
+}
+for (let c = 65; c <= 90; c++) {
+  VK_MAP[String.fromCharCode(c)] = c;
+}
+for (let d = 0; d <= 9; d++) {
+  VK_MAP[String(d)] = 0x30 + d;
+  VK_MAP[`NUM${d}`] = 0x60 + d;
+}
+
+const PS_WORKER_SCRIPT = `
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public class DeckWin32 {
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll")]
+    public static extern bool LockWorkStation();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+    public const uint KEYEVENTF_KEYUP = 0x0002;
+
+    public static void SendCombo(byte[] vks) {
+        foreach (byte vk in vks) {
+            keybd_event(vk, 0, 0, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(8);
+        }
+        System.Threading.Thread.Sleep(15);
+        for (int i = vks.Length - 1; i >= 0; i--) {
+            keybd_event(vks[i], 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(8);
+        }
+    }
+
+    public static void TapKey(byte vk) {
+        keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(10);
+        keybd_event(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
+    public static string ActiveWindowTitle() {
+        IntPtr h = GetForegroundWindow();
+        if (h == IntPtr.Zero) return "";
+        StringBuilder sb = new StringBuilder(512);
+        GetWindowText(h, sb, 512);
+        return sb.ToString();
+    }
+}
+
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+    int RegisterControlChangeNotify(IntPtr pNotify);
+    int UnregisterControlChangeNotify(IntPtr pNotify);
+    int GetChannelCount(out uint pnChannelCount);
+    int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+    int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+    int GetMasterVolumeLevel(out float pfLevelDB);
+    int GetMasterVolumeLevelScalar(out float pfLevel);
+    int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+    int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+    int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+    int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+    int GetVolumeStepInfo(out uint pnStep, out uint pnStepCount);
+    int VolumeStepUp(ref Guid pguidEventContext);
+    int VolumeStepDown(ref Guid pguidEventContext);
+}
+
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {
+    int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+}
+
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+}
+
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+class MMDeviceEnumeratorCom {}
+
+public class DeckAudio {
+    private static IAudioEndpointVolume GetVol() {
+        var enumerator = new MMDeviceEnumeratorCom() as IMMDeviceEnumerator;
+        IMMDevice dev;
+        enumerator.GetDefaultAudioEndpoint(0, 1, out dev);
+        Guid iid = typeof(IAudioEndpointVolume).GUID;
+        object epv;
+        dev.Activate(ref iid, 23, IntPtr.Zero, out epv);
+        return (IAudioEndpointVolume)epv;
+    }
+
+    public static int GetVolume() {
+        float level;
+        GetVol().GetMasterVolumeLevelScalar(out level);
+        return (int)Math.Round(level * 100);
+    }
+
+    public static bool GetMute() {
+        bool m;
+        GetVol().GetMute(out m);
+        return m;
+    }
+
+    public static void SetVolume(int pct) {
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        Guid g = Guid.Empty;
+        GetVol().SetMasterVolumeLevelScalar(pct / 100.0f, ref g);
+    }
+
+    public static void SetMute(bool mute) {
+        Guid g = Guid.Empty;
+        GetVol().SetMute(mute, ref g);
+    }
+}
+"@
+
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+Write-Output '{"ready":true}'
+
+while ($true) {
+    $line = [Console]::ReadLine()
+    if ($null -eq $line) { break }
+    if ($line -eq '') { continue }
+    try {
+        $req = $line | ConvertFrom-Json
+        $id = $req.id
+        $op = $req.op
+        $res = @{ id = $id; ok = $true }
+
+        switch ($op) {
+            'ping' {
+                $res.activeWindow = [DeckWin32]::ActiveWindowTitle()
+            }
+            'hotkey' {
+                $vks = [byte[]]($req.vks | ForEach-Object { [byte]$_ })
+                [DeckWin32]::SendCombo($vks)
+            }
+            'tap' {
+                [DeckWin32]::TapKey([byte]$req.vk)
+            }
+            'type_text' {
+                $txt = [string]$req.text
+                if ($req.mode -eq 'sendkeys') {
+                    [System.Windows.Forms.SendKeys]::SendWait($txt)
+                } else {
+                    [System.Windows.Forms.Clipboard]::SetText($txt)
+                    Start-Sleep -Milliseconds 30
+                    [DeckWin32]::SendCombo([byte[]]@(0x11, 0x56))
+                }
+            }
+            'volume_get' {
+                $res.volume = [DeckAudio]::GetVolume()
+                $res.muted = [DeckAudio]::GetMute()
+            }
+            'volume_set' {
+                $target = [int]$req.volume
+                [DeckAudio]::SetVolume($target)
+                $res.volume = [DeckAudio]::GetVolume()
+                $res.muted = [DeckAudio]::GetMute()
+            }
+            'volume_delta' {
+                $cur = [DeckAudio]::GetVolume()
+                $next = $cur + [int]$req.delta
+                [DeckAudio]::SetVolume($next)
+                $res.volume = [DeckAudio]::GetVolume()
+                $res.muted = [DeckAudio]::GetMute()
+            }
+            'mute_toggle' {
+                $m = [DeckAudio]::GetMute()
+                [DeckAudio]::SetMute(-not $m)
+                $res.volume = [DeckAudio]::GetVolume()
+                $res.muted = [DeckAudio]::GetMute()
+            }
+            'system' {
+                switch ($req.action) {
+                    'lock' { [DeckWin32]::LockWorkStation() | Out-Null }
+                    'display_off' { [DeckWin32]::SendMessage([IntPtr]0xffff, 0x0112, [IntPtr]0xF170, [IntPtr]2) | Out-Null }
+                    'sleep' { [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false) | Out-Null }
+                    'minimize_all' { [DeckWin32]::SendCombo([byte[]]@(0x5b, 0x44)) }
+                    'task_manager' { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x10, 0x1b)) }
+                    'snipping_tool' { [DeckWin32]::SendCombo([byte[]]@(0x5b, 0x10, 0x53)) }
+                    'desktop_left' { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x5b, 0x25)) }
+                    'desktop_right' { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x5b, 0x27)) }
+                    'screenshot' {
+                        $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+                        $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+                        $g = [System.Drawing.Graphics]::FromImage($bmp)
+                        $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+                        $dest = [string]$req.path
+                        $dir = Split-Path -Parent $dest
+                        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+                        $bmp.Save($dest, [System.Drawing.Imaging.ImageFormat]::Png)
+                        $g.Dispose()
+                        $bmp.Dispose()
+                        $res.path = $dest
+                    }
+                }
+            }
+            'play_sound' {
+                $p = [string]$req.path
+                if (Test-Path $p) {
+                    $sp = New-Object System.Media.SoundPlayer $p
+                    $sp.Play()
+                } else {
+                    $res.ok = $false
+                    $res.error = "Sound file not found: $p"
+                }
+            }
+            'launch' {
+                $target = [string]$req.target
+                $args = [string]$req.args
+                $resolved = $target
+                if ($target -notmatch '^[a-zA-Z]+://' -and -not (Test-Path $target)) {
+                    $cmdObj = Get-Command $target -ErrorAction SilentlyContinue
+                    if ($cmdObj) {
+                        $resolved = $cmdObj.Source
+                    } else {
+                        $base = $target -replace '\.exe$',''
+                        $candidates = @(
+                            "$env:LOCALAPPDATA\Microsoft\WindowsApps\$base.exe",
+                            "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe",
+                            "$env:APPDATA\Spotify\Spotify.exe",
+                            "$env:LOCALAPPDATA\Discord\Update.exe"
+                        )
+                        if ($base -match 'discord') {
+                            $disc = "$env:LOCALAPPDATA\Discord\Update.exe"
+                            if (Test-Path $disc) { $resolved = $disc; if (-not $args) { $args = '--processStart Discord.exe' } }
+                        } elseif ($base -match 'spotify' -and (Test-Path "$env:APPDATA\Spotify\Spotify.exe")) {
+                            $resolved = "$env:APPDATA\Spotify\Spotify.exe"
+                        } elseif ($base -match '^(code|vscode)$' -and (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) {
+                            $resolved = "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe"
+                        } else {
+                            $lnk = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter "*$base*.lnk" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                            if ($lnk) { $resolved = $lnk.FullName }
+                        }
+                    }
+                }
+                if ($args) {
+                    Start-Process -FilePath $resolved -ArgumentList $args
+                } else {
+                    Start-Process -FilePath $resolved
+                }
+                $res.message = "Launched $target"
+            }
+            'active_window' {
+                $res.title = [DeckWin32]::ActiveWindowTitle()
+            }
+            'notify' {
+                $ni = New-Object System.Windows.Forms.NotifyIcon
+                $ni.Icon = [System.Drawing.SystemIcons]::Information
+                $ni.BalloonTipTitle = [string]$req.title
+                $ni.BalloonTipText = [string]$req.text
+                $ni.Visible = $true
+                $ni.ShowBalloonTip(3000)
+                Start-Sleep -Milliseconds 150
+                $ni.Dispose()
+            }
+            'list_apps' {
+                $items = @()
+                $roots = @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs")
+                $seen = @{}
+                foreach ($rt in $roots) {
+                    if (Test-Path $rt) {
+                        Get-ChildItem -Path $rt -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+                            $name = $_.BaseName
+                            if (-not $seen.ContainsKey($name) -and $name -notmatch 'Uninstall|Help|Readme|Manual') {
+                                $seen[$name] = $true
+                                $items += @{ name = $name; target = $_.FullName }
+                            }
+                        }
+                    }
+                }
+                $res.apps = $items | Sort-Object { $_.name } | Select-Object -First 120
+            }
+        }
+        Write-Output ($res | ConvertTo-Json -Compress)
+    } catch {
+        $errRes = @{ id = $id; ok = $false; error = $_.Exception.Message }
+        Write-Output ($errRes | ConvertTo-Json -Compress)
+    }
+}
+`;
+
+function parseComboToVks(combo) {
+  const parts = Array.isArray(combo)
+    ? combo
+    : String(combo || '')
+        .split('+')
+        .map((s) => s.trim())
+        .filter(Boolean);
+  const vks = [];
+  for (const raw of parts) {
+    const upper = raw.toUpperCase();
+    if (VK_MAP[upper] !== undefined) {
+      vks.push(VK_MAP[upper]);
+    } else if (upper.length === 1) {
+      vks.push(upper.charCodeAt(0));
+    }
+  }
+  return vks;
+}
+
+class OSBridge {
+  constructor() {
+    this.isWindows = process.platform === 'win32';
+    this.worker = null;
+    this.ready = false;
+    this.pending = new Map();
+    this.seq = 0;
+    this._stdoutBuf = '';
+    this._simState = {
+      volume: 65,
+      muted: false,
+      activeWindow: this.isWindows ? '' : 'Simulated PC Desktop (Preview Mode)',
+    };
+  }
+
+  _ensureWorker() {
+    if (!this.isWindows) return Promise.resolve(false);
+    if (this.worker && !this.worker.killed && this.ready) {
+      return Promise.resolve(true);
+    }
+    if (this._bootPromise) return this._bootPromise;
+
+    this._bootPromise = new Promise((resolve) => {
+      const ps = spawn(
+        'powershell.exe',
+        ['-Sta', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '-'],
+        { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
+      );
+      this.worker = ps;
+      this.ready = false;
+      this._stdoutBuf = '';
+
+      const timeout = setTimeout(() => {
+        this._bootPromise = null;
+        resolve(false);
+      }, 8000);
+
+      ps.stdout.on('data', (chunk) => {
+        this._stdoutBuf += chunk.toString('utf8');
+        let idx;
+        while ((idx = this._stdoutBuf.indexOf('\n')) !== -1) {
+          const line = this._stdoutBuf.slice(0, idx).trim();
+          this._stdoutBuf = this._stdoutBuf.slice(idx + 1);
+          if (!line) continue;
+          try {
+            const msg = JSON.parse(line);
+            if (msg.ready) {
+              this.ready = true;
+              clearTimeout(timeout);
+              this._bootPromise = null;
+              resolve(true);
+              continue;
+            }
+            if (msg.id && this.pending.has(msg.id)) {
+              const { resolve: resFn, timer } = this.pending.get(msg.id);
+              clearTimeout(timer);
+              this.pending.delete(msg.id);
+              resFn(msg);
+            }
+          } catch (_) {}
+        }
+      });
+
+      ps.on('exit', () => {
+        this.ready = false;
+        this.worker = null;
+        this._bootPromise = null;
+        for (const [, entry] of this.pending) {
+          clearTimeout(entry.timer);
+          entry.resolve({ ok: false, error: 'PowerShell bridge exited' });
+        }
+        this.pending.clear();
+      });
+
+      // Use STA mode requirement via Runspace or direct script
+      ps.stdin.write(PS_WORKER_SCRIPT + '\n');
+    });
+
+    return this._bootPromise;
+  }
+
+  async _sendWorker(payload, timeoutMs = 4000) {
+    const ok = await this._ensureWorker();
+    if (!ok || !this.worker) {
+      return { ok: false, error: 'Windows bridge unavailable' };
+    }
+    const id = ++this.seq;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve({ ok: false, error: 'Windows bridge command timeout' });
+      }, timeoutMs);
+      this.pending.set(id, { resolve, timer });
+      try {
+        this.worker.stdin.write(JSON.stringify({ id, ...payload }) + '\n');
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        resolve({ ok: false, error: err.message });
+      }
+    });
+  }
+
+  async sendHotkey(keys) {
+    const vks = parseComboToVks(keys);
+    if (!vks.length) return { ok: false, error: 'No valid keys in shortcut' };
+    if (!this.isWindows) {
+      return {
+        ok: true,
+        simulated: true,
+        message: `Simulated hotkey: ${Array.isArray(keys) ? keys.join('+') : keys}`,
+      };
+    }
+    return this._sendWorker({ op: 'hotkey', vks });
+  }
+
+  async tapMediaKey(action) {
+    const map = {
+      play_pause: VK_MAP.MEDIA_PLAY_PAUSE,
+      next: VK_MAP.MEDIA_NEXT,
+      prev: VK_MAP.MEDIA_PREV,
+      stop: VK_MAP.MEDIA_STOP,
+      vol_up: VK_MAP.VOLUME_UP,
+      vol_down: VK_MAP.VOLUME_DOWN,
+      mute: VK_MAP.VOLUME_MUTE,
+    };
+    const vk = map[action];
+    if (!vk) return { ok: false, error: `Unknown media action: ${action}` };
+
+    if (!this.isWindows) {
+      if (action === 'vol_up') this._simState.volume = Math.min(100, this._simState.volume + 5);
+      if (action === 'vol_down') this._simState.volume = Math.max(0, this._simState.volume - 5);
+      if (action === 'mute') this._simState.muted = !this._simState.muted;
+      return {
+        ok: true,
+        simulated: true,
+        volume: this._simState.volume,
+        muted: this._simState.muted,
+        message: `Simulated media: ${action}`,
+      };
+    }
+
+    if (action === 'mute') return this._sendWorker({ op: 'mute_toggle' });
+    if (action === 'vol_up') return this._sendWorker({ op: 'volume_delta', delta: 5 });
+    if (action === 'vol_down') return this._sendWorker({ op: 'volume_delta', delta: -5 });
+    return this._sendWorker({ op: 'tap', vk });
+  }
+
+  async getVolume() {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, volume: this._simState.volume, muted: this._simState.muted };
+    }
+    return this._sendWorker({ op: 'volume_get' });
+  }
+
+  async setVolume(volume) {
+    const clamped = Math.max(0, Math.min(100, Number(volume) || 0));
+    if (!this.isWindows) {
+      this._simState.volume = clamped;
+      return { ok: true, simulated: true, volume: clamped, muted: this._simState.muted };
+    }
+    return this._sendWorker({ op: 'volume_set', volume: clamped });
+  }
+
+  async toggleMute() {
+    if (!this.isWindows) {
+      this._simState.muted = !this._simState.muted;
+      return { ok: true, simulated: true, volume: this._simState.volume, muted: this._simState.muted };
+    }
+    return this._sendWorker({ op: 'mute_toggle' });
+  }
+
+  async typeText(text, mode = 'clipboard') {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, message: `Simulated typing (${String(text).length} chars)` };
+    }
+    return this._sendWorker({ op: 'type_text', text: String(text || ''), mode });
+  }
+
+  async systemAction(action) {
+    if (action === 'lock_and_dim') {
+      const r = await this.systemAction('lock');
+      return { ...r, clientDim: true, message: r.simulated ? 'Simulated Lock PC + Dim Tablet' : 'Locked PC & dimmed tablet' };
+    }
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, message: `Simulated Windows system action: ${action}` };
+    }
+    let extraPath = '';
+    if (action === 'screenshot') {
+      const picDir = path.join(os.homedir(), 'Pictures', 'StreamDeck');
+      extraPath = path.join(picDir, `capture-${Date.now()}.png`);
+    }
+    return this._sendWorker({ op: 'system', action, path: extraPath });
+  }
+
+  async showNotification(title = 'Stream Deck', text = 'Notification') {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, message: `Simulated Windows Toast: ${title} - ${text}` };
+    }
+    return this._sendWorker({ op: 'notify', title: String(title), text: String(text) });
+  }
+
+  async launchApp(target, args = '') {
+    if (!target) return { ok: false, error: 'Missing target path or app name' };
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, message: `Simulated app launch: ${target} ${args}`.trim() };
+    }
+    return this._sendWorker({ op: 'launch', target, args });
+  }
+
+  async getActiveWindowTitle() {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, title: this._simState.activeWindow };
+    }
+    return this._sendWorker({ op: 'active_window' }, 2000);
+  }
+
+  async listInstalledApps() {
+    if (!this.isWindows) {
+      return {
+        ok: true,
+        simulated: true,
+        apps: [
+          { name: 'Calculator', target: 'calc.exe' },
+          { name: 'Notepad', target: 'notepad.exe' },
+          { name: 'Windows Terminal', target: 'wt.exe' },
+          { name: 'Visual Studio Code', target: 'code' },
+          { name: 'Google Chrome', target: 'chrome' },
+          { name: 'Microsoft Edge', target: 'msedge' },
+          { name: 'Discord', target: 'discord' },
+          { name: 'Spotify', target: 'spotify' },
+          { name: 'OBS Studio', target: 'obs64' },
+          { name: 'Steam', target: 'steam://open/main' },
+        ],
+      };
+    }
+    const res = await this._sendWorker({ op: 'list_apps' }, 6000);
+    return {
+      ok: Boolean(res && res.ok),
+      apps: Array.isArray(res && res.apps) ? res.apps : [],
+    };
+  }
+
+  async openUrl(url) {
+    if (!url || !/^https?:\/\//i.test(url)) {
+      return { ok: false, error: 'URL must start with http:// or https://' };
+    }
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, message: `Simulated open URL: ${url}` };
+    }
+    return this._sendWorker({ op: 'launch', target: url, args: '' });
+  }
+
+  async playSound(soundPath) {
+    if (!soundPath) return { ok: false, error: 'Missing sound file path' };
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, message: `Simulated PC sound: ${path.basename(soundPath)}` };
+    }
+    return this._sendWorker({ op: 'play_sound', path: soundPath });
+  }
+
+  async runShell(command, shellType = 'powershell') {
+    if (!command) return { ok: false, error: 'Empty command' };
+    return new Promise((resolve) => {
+      const cmd =
+        this.isWindows && shellType === 'powershell'
+          ? `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command ${JSON.stringify(command)}`
+          : command;
+      exec(cmd, { timeout: 10000, windowsHide: true }, (err, stdout, stderr) => {
+        if (err) {
+          resolve({
+            ok: false,
+            error: err.message,
+            stdout: (stdout || '').trim().slice(0, 500),
+            stderr: (stderr || '').trim().slice(0, 500),
+          });
+        } else {
+          resolve({
+            ok: true,
+            stdout: (stdout || '').trim().slice(0, 500),
+            stderr: (stderr || '').trim().slice(0, 500),
+          });
+        }
+      });
+    });
+  }
+
+  shutdown() {
+    if (this.worker && !this.worker.killed) {
+      try {
+        this.worker.stdin.end();
+        this.worker.kill();
+      } catch (_) {}
+    }
+  }
+}
+
+module.exports = {
+  OSBridge,
+  VK_MAP,
+  parseComboToVks,
+};

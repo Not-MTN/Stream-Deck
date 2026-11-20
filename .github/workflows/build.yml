@@ -1,0 +1,53 @@
+name: Build & Test Stream Deck
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm test
+
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.4'
+      - name: Build Debug APK
+        working-directory: android-app
+        run: gradle assembleDebug --no-daemon
+      - name: Copy APK with friendly name
+        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk android-app/TabStreamDeck.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TabStreamDeck-APK
+          path: android-app/TabStreamDeck.apk
+
+  build-windows-app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile StreamDeckManager.exe
+        shell: cmd
+        run: |
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /out:"windows-app\StreamDeckManager.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Security.dll "windows-app\StreamDeckManager.cs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StreamDeckManager-Windows
+          path: windows-app/StreamDeckManager.exe

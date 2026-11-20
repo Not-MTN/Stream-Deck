@@ -1,0 +1,8 @@
+node_modules/
+data/
+tools/
+downloads/
+windows-app/*.exe
+*.log
+.DS_Store
+Thumbs.db

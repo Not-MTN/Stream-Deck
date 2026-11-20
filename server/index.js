@@ -1,0 +1,722 @@
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const { SimpleWSServer } = require('./websocket');
+const { generateQRSvg } = require('./qrcode');
+const { getSystemStats, getLanAddresses } = require('./stats');
+const { OSBridge } = require('./windows-bridge');
+const { OBSClient } = require('./obs');
+const { DeckStore } = require('./store');
+const { ActionExecutor } = require('./executor');
+const { AdbBridge, findApkFile } = require('./adb-bridge');
+const { DiscoveryResponder } = require('./discovery');
+
+const PORT = parseInt(process.env.PORT, 10) || 8420;
+const HOST = process.env.HOST || '0.0.0.0';
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function createApp(opts = {}) {
+  const store = new DeckStore();
+  const bridge = new OSBridge();
+  const obs = new OBSClient();
+  const adb = opts.adb || new AdbBridge();
+  const discovery = opts.enableDiscovery === false ? null : new DiscoveryResponder({ httpPort: PORT });
+  const wss = new SimpleWSServer();
+  const validTokens = new Set();
+
+  let currentVolume = { volume: 65, muted: false };
+  let lastAutoSwitchedPageId = null;
+
+  // Sync OBS config from loaded deck
+  if (store.deck.settings && store.deck.settings.obs) {
+    obs.configure(store.deck.settings.obs);
+    if (store.deck.settings.obs.enabled) {
+      obs.connect().catch(() => {});
+    }
+  }
+
+  // Initial volume sample (non-blocking)
+  bridge.getVolume().then((res) => {
+    if (res && typeof res.volume === 'number') {
+      currentVolume = { volume: res.volume, muted: Boolean(res.muted) };
+    }
+  }).catch(() => {});
+
+  function broadcastClients() {
+    const list = Array.from(wss.clients).map((c) => ({
+      id: c.id,
+      role: c.role,
+      deviceName: c.deviceName,
+      ip: c.ip,
+      battery: c.battery || null,
+      connectedAt: c.connectedAt,
+      lastSeen: c.lastSeen,
+    }));
+    wss.broadcast({ type: 'clients', clients: list }, (c) => c.role === 'editor');
+  }
+
+  const executor = new ActionExecutor({
+    store,
+    bridge,
+    obs,
+    onLog: (logEntry) => {
+      wss.broadcast({ type: 'log', entry: logEntry }, (c) => c.role === 'editor');
+    },
+    onStateChange: (partial) => {
+      if (typeof partial.volume === 'number') {
+        currentVolume = { volume: partial.volume, muted: Boolean(partial.muted) };
+      }
+      wss.broadcast({ type: 'state', ...partial });
+    },
+  });
+
+  obs.on('state', (obsState) => {
+    wss.broadcast({ type: 'state', obs: obsState });
+  });
+
+  function isAuthorized(req, providedPinOrToken) {
+    const pin = store.deck.settings && store.deck.settings.pin;
+    if (!pin) return true;
+    const hdrToken = req && req.headers && req.headers['x-deck-token'];
+    const hdrPin = req && req.headers && req.headers['x-deck-pin'];
+    const candidate = providedPinOrToken || hdrToken || hdrPin || '';
+    if (validTokens.has(candidate)) return true;
+    return candidate === pin;
+  }
+
+  function sanitizeDeckForDeckClient() {
+    return store.getDeck(false);
+  }
+
+  function buildFullState(forEditor = false) {
+    return {
+      stats: getSystemStats(),
+      volume: currentVolume.volume,
+      muted: currentVolume.muted,
+      obs: obs.getState(),
+      toggleStates: store.toggleStates,
+      ...(forEditor ? { logs: executor.logs.slice(0, 30) } : {}),
+    };
+  }
+
+  // Periodic lightweight stats push (only when awake clients are connected — saves tablet radio/CPU energy)
+  const statsTimer = setInterval(() => {
+    const awakeClients = Array.from(wss.clients).filter((c) => !c.dimmed);
+    if (awakeClients.length === 0) return;
+    const stats = getSystemStats();
+    wss.broadcast({ type: 'stats', stats }, (c) => !c.dimmed);
+  }, 3000);
+  if (statsTimer.unref) statsTimer.unref();
+
+  // Active Window Auto-Profile Switching (only active when enabled and awake deck clients exist)
+  const autoSwitchTimer = setInterval(async () => {
+    if (!store.deck.settings || !store.deck.settings.autoSwitchEnabled) return;
+    const awakeDecks = Array.from(wss.clients).filter((c) => c.role === 'deck' && c.authenticated && !c.dimmed);
+    if (awakeDecks.length === 0) return;
+    const res = await bridge.getActiveWindowTitle().catch(() => null);
+    const title = res && res.title ? String(res.title) : '';
+    if (!title) return;
+    const lowerTitle = title.toLowerCase();
+    for (const page of store.deck.pages) {
+      const rule = (page.autoSwitchMatch || '').trim();
+      if (!rule) continue;
+      if (lowerTitle.includes(rule.toLowerCase())) {
+        if (lastAutoSwitchedPageId !== page.id) {
+          lastAutoSwitchedPageId = page.id;
+          wss.broadcast(
+            { type: 'switch_page', pageId: page.id, windowTitle: title },
+            (c) => c.role === 'deck' && c.authenticated && !c.dimmed
+          );
+        }
+        break;
+      }
+    }
+  }, 2000);
+  if (autoSwitchTimer.unref) autoSwitchTimer.unref();
+
+  // WebSocket handling
+  wss.on('connection', (client) => {
+    const pinRequired = Boolean(store.deck.settings && store.deck.settings.pin);
+    client.authenticated = !pinRequired;
+
+    client.on('message', async (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch (_) {
+        return;
+      }
+
+      if (msg.type === 'hello') {
+        client.role = msg.role === 'editor' ? 'editor' : 'deck';
+        client.deviceName = String(msg.deviceName || (client.role === 'editor' ? 'PC Editor' : 'Tablet')).slice(0, 40);
+        if (!pinRequired || msg.role === 'editor' || isAuthorized(client.req, msg.token || msg.pin)) {
+          client.authenticated = true;
+        }
+        client.send({
+          type: 'init',
+          authenticated: client.authenticated,
+          pinRequired,
+          deck: client.authenticated ? sanitizeDeckForDeckClient() : {
+            name: store.deck.name,
+            settings: {
+              theme: store.deck.settings.theme,
+              lowPowerMode: store.deck.settings.lowPowerMode,
+              pinRequired: true,
+            },
+            pages: [],
+          },
+          ...buildFullState(client.role === 'editor'),
+        });
+        broadcastClients();
+        return;
+      }
+
+      if (msg.type === 'auth') {
+        const pin = store.deck.settings && store.deck.settings.pin;
+        if (!pin || msg.pin === pin || validTokens.has(msg.token)) {
+          client.authenticated = true;
+          const token = crypto.randomBytes(16).toString('hex');
+          validTokens.add(token);
+          client.send({
+            type: 'auth_ok',
+            token,
+            deck: sanitizeDeckForDeckClient(),
+            ...buildFullState(client.role === 'editor'),
+          });
+        } else {
+          client.send({ type: 'auth_error', error: 'Incorrect PIN' });
+        }
+        return;
+      }
+
+      if (msg.type === 'ping') {
+        client.send({ type: 'pong', ts: msg.ts || Date.now() });
+        return;
+      }
+
+      if (msg.type === 'power_state') {
+        client.dimmed = Boolean(msg.dimmed);
+        return;
+      }
+
+      if (msg.type === 'tablet_telemetry') {
+        if (msg.battery && typeof msg.battery.level === 'number') {
+          client.battery = {
+            level: Math.max(0, Math.min(100, Math.round(msg.battery.level))),
+            charging: Boolean(msg.battery.charging),
+          };
+          broadcastClients();
+        }
+        return;
+      }
+
+      if (!client.authenticated) {
+        client.send({
+          type: 'result',
+          requestId: msg.requestId,
+          ok: false,
+          error: 'PIN authentication required',
+        });
+        return;
+      }
+
+      if (msg.type === 'trigger') {
+        const res = await executor.triggerButton(msg.buttonId, {
+          deviceName: client.deviceName,
+          hold: Boolean(msg.hold),
+        });
+        client.send({ type: 'result', requestId: msg.requestId, ...res });
+        return;
+      }
+
+      if (msg.type === 'action') {
+        const res = await executor.executeAction(msg.actionType, msg.config || {});
+        client.send({ type: 'result', requestId: msg.requestId, ...res });
+        return;
+      }
+
+      if (msg.type === 'volume_set') {
+        const res = await bridge.setVolume(msg.volume);
+        if (typeof res.volume === 'number') {
+          currentVolume = { volume: res.volume, muted: Boolean(res.muted) };
+          wss.broadcast({ type: 'state', volume: currentVolume.volume, muted: currentVolume.muted });
+        }
+        return;
+      }
+
+      if (msg.type === 'mute_toggle') {
+        const res = await bridge.toggleMute();
+        if (typeof res.volume === 'number') {
+          currentVolume = { volume: res.volume, muted: Boolean(res.muted) };
+          wss.broadcast({ type: 'state', volume: currentVolume.volume, muted: currentVolume.muted });
+        }
+      }
+    });
+  });
+
+  wss.on('disconnect', () => {
+    broadcastClients();
+  });
+
+  function readJsonBody(req) {
+    return new Promise((resolve, reject) => {
+      let body = '';
+      let size = 0;
+      req.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > 2 * 1024 * 1024) {
+          reject(new Error('Body too large'));
+          req.destroy();
+          return;
+        }
+        body += chunk.toString('utf8');
+      });
+      req.on('end', () => {
+        if (!body) return resolve({});
+        try {
+          resolve(JSON.parse(body));
+        } catch (err) {
+          reject(new Error('Invalid JSON'));
+        }
+      });
+      req.on('error', reject);
+    });
+  }
+
+  function sendJson(res, status, obj) {
+    const payload = JSON.stringify(obj);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(payload);
+  }
+
+  function serveStatic(res, filePath) {
+    const resolved = path.resolve(filePath);
+    if (!resolved.startsWith(PUBLIC_DIR)) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    fs.readFile(resolved, (err, data) => {
+      if (err) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Not found');
+        return;
+      }
+      const ext = path.extname(resolved).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+      });
+      res.end(data);
+    });
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const pathname = urlObj.pathname;
+
+    // API Routes
+    if (pathname.startsWith('/api/')) {
+      try {
+        if (req.method === 'GET' && pathname === '/api/health') {
+          return sendJson(res, 200, {
+            ok: true,
+            platform: process.platform,
+            uptimeSec: Math.floor(process.uptime()),
+          });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/network') {
+          const addr = server.address();
+          const activePort = (addr && addr.port) || PORT;
+          const lanAddresses = getLanAddresses(activePort);
+          const hostHeader = req.headers.host;
+          const primaryUrl = lanAddresses.length
+            ? lanAddresses[0].url
+            : hostHeader
+            ? `http://${hostHeader}`
+            : `http://localhost:${activePort}`;
+          const qrSvg = generateQRSvg(primaryUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
+          const downloadUrl = `${primaryUrl}/download`;
+          const downloadQrSvg = generateQRSvg(downloadUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
+          return sendJson(res, 200, {
+            port: activePort,
+            lanAddresses,
+            primaryUrl,
+            downloadUrl,
+            editorUrl: `http://localhost:${activePort}/editor`,
+            qrSvg,
+            downloadQrSvg,
+          });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/auth') {
+          const body = await readJsonBody(req);
+          const pin = store.deck.settings && store.deck.settings.pin;
+          if (!pin || body.pin === pin) {
+            const token = crypto.randomBytes(16).toString('hex');
+            validTokens.add(token);
+            return sendJson(res, 200, { ok: true, token });
+          }
+          return sendJson(res, 401, { ok: false, error: 'Incorrect PIN' });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/deck') {
+          const forEditor = urlObj.searchParams.get('editor') === '1';
+          const pinRequired = Boolean(store.deck.settings && store.deck.settings.pin);
+          if (!forEditor && pinRequired && !isAuthorized(req, urlObj.searchParams.get('pin'))) {
+            return sendJson(res, 401, {
+              ok: false,
+              pinRequired: true,
+              error: 'PIN required',
+            });
+          }
+          return sendJson(res, 200, sanitizeDeckForDeckClient());
+        }
+
+        if (req.method === 'PUT' && pathname === '/api/deck') {
+          const body = await readJsonBody(req);
+          if (!body || !Array.isArray(body.pages)) {
+            return sendJson(res, 400, { ok: false, error: 'Deck payload must include pages array' });
+          }
+          // Preserve masked secrets if editor sent placeholder
+          const existing = store.deck;
+          if (body.settings) {
+            if (body.settings.pin === undefined) body.settings.pin = existing.settings.pin;
+            if (body.settings.obs && body.settings.obs.password === '••••••') {
+              body.settings.obs.password = existing.settings.obs.password;
+            }
+          }
+          const prevObs = JSON.stringify(existing.settings.obs || {});
+          const saved = store.save(body);
+          const nextObs = JSON.stringify(saved.settings.obs || {});
+          if (prevObs !== nextObs) {
+            obs.configure(saved.settings.obs);
+            if (saved.settings.obs.enabled) {
+              obs.connect().catch(() => {});
+            }
+          }
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, deck: sanitized });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/deck/reset') {
+          store.resetToDefault();
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, deck: sanitized });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/deck/export') {
+          const copy = store.getDeck(false);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="stream-deck-profile.json"',
+          });
+          return res.end(JSON.stringify(copy, null, 2));
+        }
+
+        if (req.method === 'POST' && pathname === '/api/deck/import') {
+          const body = await readJsonBody(req);
+          if (!body || !Array.isArray(body.pages)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid profile JSON' });
+          }
+          store.save(body);
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, deck: sanitized });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/templates') {
+          return sendJson(res, 200, { templates: store.getTemplates() });
+        }
+
+        if (req.method === 'POST' && pathname.startsWith('/api/templates/')) {
+          const tplId = pathname.replace('/api/templates/', '');
+          const page = store.addPageFromTemplate(tplId);
+          if (!page) return sendJson(res, 404, { ok: false, error: 'Template not found' });
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, page, deck: sanitized });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/state') {
+          const clients = Array.from(wss.clients).map((c) => ({
+            id: c.id,
+            role: c.role,
+            deviceName: c.deviceName,
+            ip: c.ip,
+            battery: c.battery || null,
+            connectedAt: c.connectedAt,
+            lastSeen: c.lastSeen,
+          }));
+          return sendJson(res, 200, { ...buildFullState(true), clients });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/windows/apps') {
+          const appsRes = await bridge.listInstalledApps();
+          return sendJson(res, 200, appsRes);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/icons') {
+          const body = await readJsonBody(req);
+          const url = store.saveCustomIcon(body.dataUrl);
+          if (!url) return sendJson(res, 400, { ok: false, error: 'Unsupported image format (use PNG/JPG/WebP/GIF)' });
+          return sendJson(res, 200, { ok: true, url });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/trigger') {
+          const body = await readJsonBody(req);
+          if (!body.fromEditor && !isAuthorized(req, body.pin || body.token)) {
+            return sendJson(res, 401, { ok: false, error: 'PIN required' });
+          }
+          if (body.buttonId) {
+            const result = await executor.triggerButton(body.buttonId, {
+              deviceName: body.deviceName || (body.fromEditor ? 'Editor Test' : 'Tablet HTTP'),
+              hold: Boolean(body.hold),
+            });
+            return sendJson(res, 200, result);
+          }
+          if (body.type) {
+            const result = await executor.executeAction(body.type, body.config || {});
+            return sendJson(res, 200, result);
+          }
+          return sendJson(res, 400, { ok: false, error: 'Provide buttonId or type' });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/volume') {
+          const body = await readJsonBody(req);
+          if (!body.fromEditor && !isAuthorized(req, body.pin || body.token)) {
+            return sendJson(res, 401, { ok: false, error: 'PIN required' });
+          }
+          let result;
+          if (body.action === 'toggle_mute') {
+            result = await bridge.toggleMute();
+          } else {
+            result = await bridge.setVolume(body.volume);
+          }
+          if (typeof result.volume === 'number') {
+            currentVolume = { volume: result.volume, muted: Boolean(result.muted) };
+            wss.broadcast({ type: 'state', volume: currentVolume.volume, muted: currentVolume.muted });
+          }
+          return sendJson(res, 200, result);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/obs/reconnect') {
+          const body = await readJsonBody(req);
+          if (body && body.url) {
+            store.deck.settings.obs = {
+              enabled: body.enabled !== undefined ? Boolean(body.enabled) : true,
+              url: body.url,
+              password: body.password === '••••••' ? store.deck.settings.obs.password : body.password || '',
+            };
+            store.save(store.deck);
+            obs.configure(store.deck.settings.obs);
+          }
+          const ok = await obs.connect();
+          return sendJson(res, 200, { ok, obs: obs.getState() });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/adb/status') {
+          const status = await adb.checkStatus();
+          return sendJson(res, 200, status);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/adb/reverse') {
+          const body = await readJsonBody(req);
+          const addr = server.address();
+          const activePort = (addr && addr.port) || PORT;
+          const result = await adb.setupUsbReverse(body.serial || '', activePort);
+          return sendJson(res, 200, result);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/adb/wifi-enable') {
+          const body = await readJsonBody(req);
+          const result = await adb.enableWifiAdb(body.serial || '', body.tcpPort || 5555);
+          return sendJson(res, 200, result);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/adb/wifi-connect') {
+          const body = await readJsonBody(req);
+          const result = await adb.connectWifiAdb(body.target || '');
+          return sendJson(res, 200, result);
+        }
+
+        if (req.method === 'GET' && pathname === '/api/apk/status') {
+          const apk = findApkFile();
+          return sendJson(res, 200, {
+            exists: apk.exists,
+            filename: apk.filename,
+            sizeKB: apk.sizeKB,
+            downloadUrl: '/download/TabStreamDeck.apk',
+          });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/adb/install') {
+          const body = await readJsonBody(req);
+          const result = await adb.installApk(body.serial || '');
+          return sendJson(res, 200, result);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/adb/launch') {
+          const body = await readJsonBody(req);
+          const addr = server.address();
+          const activePort = (addr && addr.port) || PORT;
+          const lan = getLanAddresses(activePort);
+          const deckUrl = body.deckUrl || (lan.length ? lan[0].url + '/' : `http://127.0.0.1:${activePort}/`);
+          const result = await adb.launchOnTablet({
+            serial: body.serial || '',
+            pin: body.pin || '',
+            port: activePort,
+            deckUrl,
+          });
+          return sendJson(res, 200, result);
+        }
+
+        return sendJson(res, 404, { ok: false, error: 'API route not found' });
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
+    }
+
+    // UI & Static Routes
+    if (pathname === '/' || pathname === '/deck' || pathname === '/deck/') {
+      return serveStatic(res, path.join(PUBLIC_DIR, 'deck', 'index.html'));
+    }
+    if (pathname === '/editor' || pathname === '/editor/') {
+      return serveStatic(res, path.join(PUBLIC_DIR, 'editor', 'index.html'));
+    }
+    if (pathname === '/download' || pathname === '/download/') {
+      return serveStatic(res, path.join(PUBLIC_DIR, 'download', 'index.html'));
+    }
+    if (pathname === '/download/TabStreamDeck.apk') {
+      const apk = findApkFile();
+      if (!apk.exists) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('TabStreamDeck.apk not found yet. Run build-android-apk.bat on PC or use the web app at /');
+        return;
+      }
+      const stat = fs.statSync(apk.path);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Disposition': 'attachment; filename="TabStreamDeck.apk"',
+        'Content-Length': stat.size,
+        'Cache-Control': 'no-cache',
+      });
+      fs.createReadStream(apk.path).pipe(res);
+      return;
+    }
+
+    if (pathname.startsWith('/icons/')) {
+      const iconPath = store.getIconFilePath(pathname.replace('/icons/', ''));
+      if (!iconPath) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Icon not found');
+        return;
+      }
+      fs.readFile(iconPath, (err, data) => {
+        if (err) {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        const ext = path.extname(iconPath).toLowerCase();
+        const mime = ext === '.jpg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : ext === '.gif' ? 'image/gif' : 'image/png';
+        res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'public, max-age=86400' });
+        res.end(data);
+      });
+      return;
+    }
+
+    // Serve static files from /public
+    const rel = pathname.replace(/^\/+/, '');
+    return serveStatic(res, path.join(PUBLIC_DIR, rel));
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (urlObj.pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head);
+    } else {
+      socket.destroy();
+    }
+  });
+
+  if (discovery) {
+    server.on('listening', () => {
+      const addr = server.address();
+      discovery.start(addr && addr.port ? addr.port : PORT);
+    });
+  }
+
+  function shutdown() {
+    clearInterval(statsTimer);
+    clearInterval(autoSwitchTimer);
+    if (discovery) discovery.stop();
+    obs.disconnect();
+    wss.closeAll();
+    bridge.shutdown();
+    server.close();
+  }
+
+  return { server, store, bridge, obs, adb, discovery, wss, executor, shutdown };
+}
+
+if (require.main === module) {
+  const app = createApp();
+  app.server.listen(PORT, HOST, () => {
+    const lan = getLanAddresses(PORT);
+    console.log('');
+    console.log('=======================================================');
+    console.log('  Wi-Fi & USB Stream Deck Server is running!');
+    console.log('=======================================================');
+    console.log(`  PC Visual Editor : http://localhost:${PORT}/editor`);
+    if (lan.length > 0) {
+      lan.forEach((iface, i) => {
+        const tag = i === 0 ? ' (Recommended for Tab S2)' : '';
+        console.log(`  Tablet Deck URL  : ${iface.url}  [${iface.interface}]${tag}`);
+      });
+    } else {
+      console.log(`  Tablet Deck URL  : http://localhost:${PORT}`);
+    }
+    console.log('=======================================================');
+    console.log('');
+
+    if (process.argv.includes('--launch-tablet') || process.env.AUTO_LAUNCH_TABLET === '1') {
+      const deckUrl = lan.length ? lan[0].url + '/' : `http://127.0.0.1:${PORT}/`;
+      app.adb.launchOnTablet({ port: PORT, deckUrl }).then((r) => {
+        console.log('  [Auto-Launch Tablet]', r.message || r.error || '');
+      }).catch(() => {});
+    }
+  });
+
+  process.on('SIGINT', () => {
+    app.shutdown();
+    process.exit(0);
+  });
+  process.on('SIGTERM', () => {
+    app.shutdown();
+    process.exit(0);
+  });
+}
+
+module.exports = { createApp };

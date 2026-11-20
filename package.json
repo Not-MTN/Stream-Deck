@@ -1,0 +1,22 @@
+{
+  "name": "tab-stream-deck",
+  "version": "1.0.0",
+  "description": "Ultra-lightweight Wi-Fi Stream Deck built for older tablets (Samsung Tab S2) & Windows PCs with a full-featured visual editor.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js",
+    "test": "node tests/test-server.js"
+  },
+  "keywords": [
+    "stream-deck",
+    "tablet",
+    "samsung-tab-s2",
+    "wifi",
+    "windows",
+    "automation",
+    "obs",
+    "macros"
+  ],
+  "license": "MIT"
+}

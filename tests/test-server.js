@@ -1,0 +1,312 @@
+'use strict';
+
+const assert = require('assert');
+const dgram = require('dgram');
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+
+const { createApp } = require('../server/index');
+const { SimpleWSClient } = require('../server/websocket');
+const { generateQRSvg } = require('../server/qrcode');
+const { parseComboToVks, VK_MAP } = require('../server/windows-bridge');
+const { AdbBridge, parseAdbDevices, escapeAdbInputText } = require('../server/adb-bridge');
+const { DISCOVERY_PORT, MAGIC_QUERY } = require('../server/discovery');
+
+function requestJson(baseUrl, method, urlPath, body, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlPath, baseUrl);
+    const data = body !== undefined ? JSON.stringify(body) : null;
+    const req = http.request(
+      u,
+      {
+        method,
+        headers: {
+          ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}),
+          ...headers,
+        },
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (c) => (raw += c.toString('utf8')));
+        res.on('end', () => {
+          let json = null;
+          try {
+            json = JSON.parse(raw);
+          } catch (_) {
+            json = raw;
+          }
+          resolve({ status: res.statusCode, headers: res.headers, body: json });
+        });
+      }
+    );
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
+async function runTests() {
+  console.log('Running Wi-Fi Stream Deck test suite...');
+
+  // 1. ES5 compatibility guard for tablet UI files (Samsung Tab S2 Android 5-7 safety)
+  for (const rel of ['public/deck/deck.js', 'public/shared/icons.js']) {
+    const code = fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8');
+    assert.ok(!/\bconst\s+/.test(code), `${rel} must be ES5 (found const)`);
+    assert.ok(!/\blet\s+/.test(code), `${rel} must be ES5 (found let)`);
+    assert.ok(!/=>/.test(code), `${rel} must be ES5 (found arrow function)`);
+    assert.ok(!/`/.test(code), `${rel} must be ES5 (found template literal)`);
+  }
+  console.log('  [PASS] Tablet UI ES5 compatibility check');
+
+  // 2. QR Code SVG check
+  const svg = generateQRSvg('http://192.168.1.42:8420');
+  assert.ok(svg.startsWith('<svg') && svg.includes('<path'), 'QR SVG should be valid SVG');
+  console.log('  [PASS] QR Code SVG generator');
+
+  // 3. Hotkey VK parsing
+  const vks = parseComboToVks('Ctrl+Shift+Esc');
+  assert.deepStrictEqual(vks, [VK_MAP.CTRL, VK_MAP.SHIFT, VK_MAP.ESC]);
+  console.log('  [PASS] Hotkey Virtual-Key parser');
+
+  // 3b. ADB device parser & input escaping
+  const parsedDevs = parseAdbDevices(
+    'List of devices attached\nR52G901ABC\tdevice product:gts210wifi model:SM_T810 device:gts210wifi\n192.168.1.55:5555\tdevice model:SM_T810\n'
+  );
+  assert.strictEqual(parsedDevs.length, 2);
+  assert.strictEqual(parsedDevs[0].transport, 'usb');
+  assert.strictEqual(parsedDevs[0].model, 'SM T810');
+  assert.strictEqual(parsedDevs[1].transport, 'wifi');
+  assert.strictEqual(escapeAdbInputText('12 34$'), '12%s34\\$');
+  console.log('  [PASS] ADB device parser & text escaper');
+
+  // Mock ADB runner for end-to-end USB/Wi-Fi launch API tests
+  const adbCalls = [];
+  const mockAdb = new AdbBridge(async (bin, args) => {
+    adbCalls.push(args);
+    const joined = args.join(' ');
+    if (joined === 'version') return { ok: true, stdout: 'Android Debug Bridge version 1.0.41' };
+    if (joined === 'devices -l') {
+      return { ok: true, stdout: 'List of devices attached\nTAB123USB\tdevice model:SM_T810\n' };
+    }
+    if (joined.includes('reverse tcp:')) return { ok: true, stdout: '' };
+    if (joined.includes('dumpsys window')) return { ok: true, stdout: 'mShowingLockscreen=true' };
+    if (joined.includes('pm path com.streamdeck.tab')) return { ok: true, stdout: 'package:/data/app/com.streamdeck.tab/base.apk' };
+    if (joined.includes('shell ip route')) return { ok: true, stdout: '192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.88' };
+    if (joined.includes('connect 192.168.1.88:5555')) return { ok: true, stdout: 'connected to 192.168.1.88:5555' };
+    return { ok: true, stdout: '' };
+  });
+
+  // 4. Start server on ephemeral port
+  const app = createApp({ adb: mockAdb });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // Reset to clean state
+    await requestJson(baseUrl, 'POST', '/api/deck/reset', {});
+
+    // Static HTML routes
+    const deckHtml = await requestJson(baseUrl, 'GET', '/');
+    assert.strictEqual(deckHtml.status, 200);
+    assert.ok(String(deckHtml.body).includes('deck-grid'), 'Root should serve tablet deck HTML');
+
+    const editorHtml = await requestJson(baseUrl, 'GET', '/editor');
+    assert.strictEqual(editorHtml.status, 200);
+    assert.ok(String(editorHtml.body).includes('editor-grid'), '/editor should serve editor HTML');
+
+    const dlHtml = await requestJson(baseUrl, 'GET', '/download');
+    assert.strictEqual(dlHtml.status, 200);
+    assert.ok(String(dlHtml.body).includes('TabStreamDeck.apk'), '/download should serve Android download portal');
+    console.log('  [PASS] Tablet, Editor & Android Download Portal HTML routes');
+
+    // Health, network, deck, templates, apk status
+    const health = await requestJson(baseUrl, 'GET', '/api/health');
+    assert.strictEqual(health.status, 200);
+    assert.strictEqual(health.body.ok, true);
+
+    const net = await requestJson(baseUrl, 'GET', '/api/network');
+    assert.strictEqual(net.status, 200);
+    assert.ok(net.body.qrSvg.includes('<svg'));
+    assert.ok(net.body.downloadQrSvg.includes('<svg'));
+
+    const apkStat = await requestJson(baseUrl, 'GET', '/api/apk/status');
+    assert.strictEqual(apkStat.status, 200);
+    assert.strictEqual(typeof apkStat.body.exists, 'boolean');
+
+    const deckRes = await requestJson(baseUrl, 'GET', '/api/deck');
+    assert.strictEqual(deckRes.status, 200);
+    assert.ok(deckRes.body.pages.length >= 4);
+
+    const tpls = await requestJson(baseUrl, 'GET', '/api/templates');
+    assert.strictEqual(tpls.status, 200);
+    assert.ok(tpls.body.templates.length >= 3);
+    console.log('  [PASS] Core REST endpoints');
+
+    // Action triggers (button + toggle + multi-action + volume)
+    const trigCopy = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-copy' });
+    assert.strictEqual(trigCopy.status, 200);
+    assert.strictEqual(trigCopy.body.ok, true);
+
+    const trigToggle1 = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-call-mute' });
+    assert.strictEqual(trigToggle1.body.active, true);
+    const trigToggle2 = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-call-mute' });
+    assert.strictEqual(trigToggle2.body.active, false);
+
+    const trigMulti = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-multi-work' });
+    assert.strictEqual(trigMulti.body.ok, true);
+    assert.strictEqual(trigMulti.body.steps.length, 3);
+
+    const volSet = await requestJson(baseUrl, 'POST', '/api/volume', { volume: 42 });
+    assert.strictEqual(volSet.body.volume, 42);
+
+    const trigNotify = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      type: 'notify',
+      config: { title: 'Test', text: 'Hello PC' },
+      fromEditor: true,
+    });
+    assert.strictEqual(trigNotify.body.ok, true);
+
+    const trigLockDim = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      type: 'system',
+      config: { action: 'lock_and_dim' },
+      fromEditor: true,
+    });
+    assert.strictEqual(trigLockDim.body.ok, true);
+    assert.strictEqual(trigLockDim.body.clientDim, true);
+
+    // Dual-purpose button holdAction test
+    const dEdit = (await requestJson(baseUrl, 'GET', '/api/deck?editor=1')).body;
+    dEdit.pages[0].buttons[0].holdAction = { type: 'media', config: { action: 'next' } };
+    await requestJson(baseUrl, 'PUT', '/api/deck', dEdit);
+    const trigHold = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      buttonId: dEdit.pages[0].buttons[0].id,
+      hold: true,
+    });
+    assert.strictEqual(trigHold.body.ok, true);
+    assert.strictEqual(trigHold.body.hold, true);
+    console.log('  [PASS] Action executor (hotkey, toggle, multi-macro, volume, notify, lock_and_dim, holdAction)');
+
+    // WebSocket real-time communication + live deck broadcast
+    const ws = new SimpleWSClient(`ws://127.0.0.1:${port}/ws`);
+    await ws.connect();
+    const messages = [];
+    ws.on('message', (raw) => messages.push(JSON.parse(raw)));
+
+    ws.send({ type: 'hello', role: 'deck', deviceName: 'Test Tab S2' });
+    await new Promise((r) => setTimeout(r, 120));
+    const initMsg = messages.find((m) => m.type === 'init');
+    assert.ok(initMsg && initMsg.deck && initMsg.authenticated === true, 'WS should send init');
+
+    ws.send({ type: 'trigger', requestId: 'ws-1', buttonId: 'btn-play' });
+    await new Promise((r) => setTimeout(r, 120));
+    const resMsg = messages.find((m) => m.type === 'result' && m.requestId === 'ws-1');
+    assert.ok(resMsg && resMsg.ok === true, 'WS trigger should return ok result');
+
+    // Add preset page and verify WS receives deck_updated
+    const addTpl = await requestJson(baseUrl, 'POST', '/api/templates/gaming', {});
+    assert.strictEqual(addTpl.status, 200);
+    await new Promise((r) => setTimeout(r, 120));
+    const updMsg = messages.find((m) => m.type === 'deck_updated');
+    assert.ok(updMsg && updMsg.deck.pages.some((p) => p.name === 'Gaming & Audio'), 'WS should broadcast deck_updated');
+
+    // Energy-saving power_state + tablet battery telemetry over WS
+    ws.send({ type: 'power_state', dimmed: true });
+    ws.send({ type: 'tablet_telemetry', battery: { level: 82, charging: true } });
+    await new Promise((r) => setTimeout(r, 80));
+    const stAfterBat = await requestJson(baseUrl, 'GET', '/api/state');
+    assert.ok(stAfterBat.body.clients.some((c) => c.battery && c.battery.level === 82 && c.battery.charging === true), 'Should track tablet battery telemetry');
+    ws.send({ type: 'power_state', dimmed: false });
+    ws.close();
+    console.log('  [PASS] WebSocket handshake, trigger, power_state, battery telemetry, and live broadcast');
+
+    // Installed Windows Apps picker + Custom Button Image upload/serve
+    const appsRes = await requestJson(baseUrl, 'GET', '/api/windows/apps');
+    assert.strictEqual(appsRes.status, 200);
+    assert.ok(Array.isArray(appsRes.body.apps) && appsRes.body.apps.length > 0, 'Should return app list');
+
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const icoUpload = await requestJson(baseUrl, 'POST', '/api/icons', { dataUrl: tinyPng });
+    assert.strictEqual(icoUpload.status, 200);
+    assert.ok(icoUpload.body.url && icoUpload.body.url.startsWith('/icons/'));
+    const icoGet = await requestJson(baseUrl, 'GET', icoUpload.body.url);
+    assert.strictEqual(icoGet.status, 200);
+    console.log('  [PASS] Windows app picker & custom button icon upload/serve');
+
+    // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
+    if (app.discovery && app.discovery.active) {
+      const discOk = await new Promise((resolve) => {
+        const sock = dgram.createSocket('udp4');
+        const timer = setTimeout(() => { sock.close(); resolve(false); }, 1200);
+        sock.on('message', (msg) => {
+          clearTimeout(timer);
+          sock.close();
+          const parsed = JSON.parse(msg.toString('utf8'));
+          resolve(parsed.service === 'stream-deck' && parsed.port === port);
+        });
+        const buf = Buffer.from(MAGIC_QUERY);
+        sock.send(buf, 0, buf.length, DISCOVERY_PORT, '127.0.0.1');
+      });
+      assert.strictEqual(discOk, true, 'DiscoveryResponder should reply with server info');
+      console.log('  [PASS] UDP LAN auto-discovery responder');
+    }
+
+    // ADB USB + Wi-Fi Remote Launch tests
+    const adbStat = await requestJson(baseUrl, 'GET', '/api/adb/status');
+    assert.strictEqual(adbStat.status, 200);
+    assert.strictEqual(adbStat.body.available, true);
+    assert.strictEqual(adbStat.body.devices[0].serial, 'TAB123USB');
+
+    const adbRev = await requestJson(baseUrl, 'POST', '/api/adb/reverse', { serial: 'TAB123USB' });
+    assert.strictEqual(adbRev.body.ok, true);
+
+    const adbWifi = await requestJson(baseUrl, 'POST', '/api/adb/wifi-enable', { serial: 'TAB123USB' });
+    assert.strictEqual(adbWifi.body.ok, true);
+    assert.strictEqual(adbWifi.body.target, '192.168.1.88:5555');
+
+    const adbLaunch = await requestJson(baseUrl, 'POST', '/api/adb/launch', {
+      serial: 'TAB123USB',
+      pin: '4321',
+    });
+    assert.strictEqual(adbLaunch.body.ok, true);
+    assert.strictEqual(adbLaunch.body.mode, 'native_app');
+    assert.ok(!JSON.stringify(adbLaunch.body).includes('4321'), 'PIN must never be echoed in response');
+    assert.ok(adbCalls.some((c) => c.join(' ').includes('input text 4321')), 'ADB should send unlock PIN');
+    assert.ok(adbCalls.some((c) => c.join(' ').includes('com.streamdeck.tab/.MainActivity')), 'ADB should launch Android app');
+    console.log('  [PASS] ADB USB reverse, Wi-Fi ADB enable, and Wake/Unlock/Launch flow');
+
+    // PIN security check
+    const curDeck = (await requestJson(baseUrl, 'GET', '/api/deck?editor=1')).body;
+    curDeck.settings.pin = '2468';
+    await requestJson(baseUrl, 'PUT', '/api/deck', curDeck);
+
+    const unauth = await requestJson(baseUrl, 'GET', '/api/deck');
+    assert.strictEqual(unauth.status, 401);
+
+    const badAuth = await requestJson(baseUrl, 'POST', '/api/auth', { pin: '0000' });
+    assert.strictEqual(badAuth.status, 401);
+
+    const goodAuth = await requestJson(baseUrl, 'POST', '/api/auth', { pin: '2468' });
+    assert.strictEqual(goodAuth.status, 200);
+    assert.ok(goodAuth.body.token);
+
+    const authed = await requestJson(baseUrl, 'GET', '/api/deck', undefined, {
+      'x-deck-token': goodAuth.body.token,
+    });
+    assert.strictEqual(authed.status, 200);
+    console.log('  [PASS] Wi-Fi PIN protection & token unlock');
+
+    // Clean reset
+    await requestJson(baseUrl, 'POST', '/api/deck/reset', {});
+  } finally {
+    app.shutdown();
+  }
+
+  console.log('\nAll tests passed!');
+}
+
+runTests().catch((err) => {
+  console.error('TEST FAILED:', err);
+  process.exit(1);
+});

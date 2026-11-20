@@ -1,0 +1,248 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DEFAULT_PATH = path.join(ROOT_DIR, 'config', 'default-deck.json');
+const DATA_DIR = path.join(ROOT_DIR, 'data');
+const ICONS_DIR = path.join(DATA_DIR, 'icons');
+const DECK_PATH = path.join(DATA_DIR, 'deck.json');
+
+const PAGE_TEMPLATES = {
+  productivity: {
+    name: 'Productivity',
+    icon: 'briefcase',
+    cols: 4,
+    rows: 3,
+    buttons: [
+      { id: 'tpl-back', slot: 0, label: 'Home', icon: 'arrow_left', color: '#64748b', type: 'nav_page', config: { pageId: 'home' } },
+      { id: 'tpl-copy', slot: 1, label: 'Copy', icon: 'copy', color: '#0ea5e9', type: 'hotkey', config: { keys: 'Ctrl+C' } },
+      { id: 'tpl-paste', slot: 2, label: 'Paste', icon: 'clipboard', color: '#0ea5e9', type: 'hotkey', config: { keys: 'Ctrl+V' } },
+      { id: 'tpl-cut', slot: 3, label: 'Cut', icon: 'scissors', color: '#0ea5e9', type: 'hotkey', config: { keys: 'Ctrl+X' } },
+      { id: 'tpl-undo', slot: 4, label: 'Undo', icon: 'rotate_ccw', color: '#6366f1', type: 'hotkey', config: { keys: 'Ctrl+Z' } },
+      { id: 'tpl-redo', slot: 5, label: 'Redo', icon: 'rotate_cw', color: '#6366f1', type: 'hotkey', config: { keys: 'Ctrl+Y' } },
+      { id: 'tpl-save', slot: 6, label: 'Save', icon: 'save', color: '#10b981', type: 'hotkey', config: { keys: 'Ctrl+S' } },
+      { id: 'tpl-find', slot: 7, label: 'Find', icon: 'search', color: '#f59e0b', type: 'hotkey', config: { keys: 'Ctrl+F' } },
+      { id: 'tpl-winleft', slot: 8, label: 'Snap Left', icon: 'chevron_left', color: '#8b5cf6', type: 'hotkey', config: { keys: 'Win+Left' } },
+      { id: 'tpl-winright', slot: 9, label: 'Snap Right', icon: 'chevron_right', color: '#8b5cf6', type: 'hotkey', config: { keys: 'Win+Right' } },
+      { id: 'tpl-snip', slot: 10, label: 'Screenshot', icon: 'camera', color: '#f43f5e', type: 'system', config: { action: 'snipping_tool' } },
+      { id: 'tpl-pomo', slot: 11, label: 'Focus 25m', icon: 'timer', color: '#f97316', type: 'timer', config: { mode: 'countdown', seconds: 1500 } },
+    ],
+  },
+  gaming: {
+    name: 'Gaming & Audio',
+    icon: 'gamepad',
+    cols: 4,
+    rows: 3,
+    buttons: [
+      { id: 'tpl-g-back', slot: 0, label: 'Home', icon: 'arrow_left', color: '#64748b', type: 'nav_page', config: { pageId: 'home' } },
+      { id: 'tpl-g-discord', slot: 1, label: 'Discord Mute', icon: 'mic_off', color: '#5865f2', type: 'toggle', config: { activeLabel: 'Unmute', activeColor: '#ef4444', activeIcon: 'mic', onAction: { type: 'hotkey', config: { keys: 'Ctrl+Shift+M' } }, offAction: { type: 'hotkey', config: { keys: 'Ctrl+Shift+M' } } } },
+      { id: 'tpl-g-deafen', slot: '2', label: 'Deafen', icon: 'headphones', color: '#5865f2', type: 'hotkey', config: { keys: 'Ctrl+Shift+D' } },
+      { id: 'tpl-g-clip', slot: 3, label: 'Save Clip', icon: 'film', color: '#f59e0b', type: 'hotkey', config: { keys: 'Alt+F10' } },
+      { id: 'tpl-g-play', slot: 4, label: 'Play / Pause', icon: 'play_pause', color: '#10b981', type: 'media', config: { action: 'play_pause' } },
+      { id: 'tpl-g-next', slot: 5, label: 'Next Song', icon: 'skip_forward', color: '#3b82f6', type: 'media', config: { action: 'next' } },
+      { id: 'tpl-g-vup', slot: 6, label: 'Vol +', icon: 'volume_up', color: '#6366f1', type: 'media', config: { action: 'vol_up' } },
+      { id: 'tpl-g-vdn', slot: 7, label: 'Vol -', icon: 'volume_down', color: '#6366f1', type: 'media', config: { action: 'vol_down' } },
+      { id: 'tpl-g-steam', slot: 8, label: 'Steam', icon: 'gamepad', color: '#1d4ed8', type: 'launch', config: { target: 'steam://open/main', args: '' } },
+      { id: 'tpl-g-gamebar', slot: 9, label: 'Game Bar', icon: 'monitor', color: '#0ea5e9', type: 'hotkey', config: { keys: 'Win+G' } },
+      { id: 'tpl-g-perf', slot: 10, label: 'CPU / RAM', icon: 'cpu', color: '#14b8a6', type: 'widget', config: { widget: 'sys_monitor' } },
+      { id: 'tpl-g-altf4', slot: 11, label: 'Close App', icon: 'power', color: '#ef4444', type: 'hotkey', config: { keys: 'Alt+F4' } },
+    ],
+  },
+  smart_home: {
+    name: 'Webhooks & Smart',
+    icon: 'zap',
+    cols: 4,
+    rows: 3,
+    buttons: [
+      { id: 'tpl-s-back', slot: 0, label: 'Home', icon: 'arrow_left', color: '#64748b', type: 'nav_page', config: { pageId: 'home' } },
+      { id: 'tpl-s-lights', slot: 1, label: 'Desk Light', icon: 'sun', color: '#eab308', type: 'http', config: { method: 'POST', url: 'http://homeassistant.local:8123/api/services/light/toggle', body: '{"entity_id":"light.desk"}' } },
+      { id: 'tpl-s-scene', slot: 2, label: 'Studio Mode', icon: 'sparkles', color: '#a855f7', type: 'http', config: { method: 'POST', url: 'http://homeassistant.local:8123/api/services/scene/turn_on', body: '{"entity_id":"scene.studio"}' } },
+      { id: 'tpl-s-ping', slot: 3, label: 'Test API', icon: 'globe', color: '#14b8a6', type: 'http', config: { method: 'GET', url: 'https://httpbin.org/get', body: '' } },
+    ],
+  },
+};
+
+class DeckStore {
+  constructor() {
+    this.deck = this.load();
+    this.toggleStates = {}; // buttonId -> boolean
+  }
+
+  load() {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(DECK_PATH)) {
+      try {
+        const raw = fs.readFileSync(DECK_PATH, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.pages)) {
+          return this._normalize(parsed);
+        }
+      } catch (_) {}
+    }
+    const def = JSON.parse(fs.readFileSync(DEFAULT_PATH, 'utf8'));
+    const normalized = this._normalize(def);
+    this.save(normalized);
+    return normalized;
+  }
+
+  _normalize(deck) {
+    const out = {
+      version: 1,
+      name: String(deck.name || 'My Stream Deck'),
+      settings: {
+        pin: '',
+        theme: 'oled',
+        lowPowerMode: true,
+        showTopBar: true,
+        showPageTabs: true,
+        showVolumeBar: true,
+        hapticFeedback: true,
+        soundFeedback: false,
+        screensaverMinutes: 0,
+        autoSwitchEnabled: false,
+        obs: {
+          enabled: false,
+          url: 'ws://127.0.0.1:4455',
+          password: '',
+        },
+        ...(deck.settings || {}),
+      },
+      pages: Array.isArray(deck.pages) ? deck.pages : [],
+    };
+    out.settings.obs = {
+      enabled: false,
+      url: 'ws://127.0.0.1:4455',
+      password: '',
+      ...(out.settings.obs || {}),
+    };
+    out.pages = out.pages.map((p, idx) => ({
+      id: String(p.id || `page-${idx + 1}`),
+      name: String(p.name || `Page ${idx + 1}`),
+      icon: String(p.icon || 'grid'),
+      autoSwitchMatch: String(p.autoSwitchMatch || ''),
+      cols: Math.max(1, Math.min(8, parseInt(p.cols, 10) || 4)),
+      rows: Math.max(1, Math.min(6, parseInt(p.rows, 10) || 3)),
+      buttons: Array.isArray(p.buttons)
+        ? p.buttons.map((b, bIdx) => ({
+            id: String(b.id || `btn-${Date.now()}-${bIdx}`),
+            slot: parseInt(b.slot, 10) || 0,
+            label: String(b.label || 'Button'),
+            icon: String(b.icon || 'zap'),
+            image: b.image ? String(b.image) : '',
+            color: String(b.color || '#3b82f6'),
+            type: String(b.type || 'hotkey'),
+            config: b.config && typeof b.config === 'object' ? b.config : {},
+            holdAction:
+              b.holdAction && b.holdAction.type
+                ? {
+                    type: String(b.holdAction.type),
+                    config: b.holdAction.config && typeof b.holdAction.config === 'object' ? b.holdAction.config : {},
+                  }
+                : null,
+          }))
+        : [],
+    }));
+    if (out.pages.length === 0) {
+      out.pages.push({ id: 'home', name: 'Home', icon: 'home', cols: 4, rows: 3, buttons: [] });
+    }
+    return out;
+  }
+
+  save(nextDeck) {
+    const normalized = this._normalize(nextDeck || this.deck);
+    this.deck = normalized;
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = `${DECK_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), 'utf8');
+    fs.renameSync(tmp, DECK_PATH);
+    return normalized;
+  }
+
+  getDeck(includeSensitive = true) {
+    if (includeSensitive) return this.deck;
+    const copy = JSON.parse(JSON.stringify(this.deck));
+    if (copy.settings && copy.settings.pin) {
+      copy.settings.pinRequired = true;
+      copy.settings.pin = '';
+    } else if (copy.settings) {
+      copy.settings.pinRequired = false;
+    }
+    if (copy.settings && copy.settings.obs) {
+      copy.settings.obs.password = copy.settings.obs.password ? '••••••' : '';
+    }
+    return copy;
+  }
+
+  resetToDefault() {
+    const def = JSON.parse(fs.readFileSync(DEFAULT_PATH, 'utf8'));
+    return this.save(def);
+  }
+
+  findButton(buttonId) {
+    for (const page of this.deck.pages) {
+      for (const btn of page.buttons) {
+        if (btn.id === buttonId) return { page, button: btn };
+      }
+    }
+    return null;
+  }
+
+  getTemplates() {
+    return Object.entries(PAGE_TEMPLATES).map(([id, tpl]) => ({
+      id,
+      name: tpl.name,
+      icon: tpl.icon,
+      cols: tpl.cols,
+      rows: tpl.rows,
+      buttonCount: tpl.buttons.length,
+    }));
+  }
+
+  addPageFromTemplate(templateId) {
+    const tpl = PAGE_TEMPLATES[templateId];
+    if (!tpl) return null;
+    const newId = `${templateId}-${Date.now().toString(36)}`;
+    const page = {
+      id: newId,
+      name: tpl.name,
+      icon: tpl.icon,
+      cols: tpl.cols,
+      rows: tpl.rows,
+      buttons: tpl.buttons.map((b, idx) => ({
+        ...JSON.parse(JSON.stringify(b)),
+        id: `btn-${newId}-${idx}`,
+        slot: parseInt(b.slot, 10) || idx,
+      })),
+    };
+    this.deck.pages.push(page);
+    this.save(this.deck);
+    return page;
+  }
+
+  saveCustomIcon(dataUrl) {
+    const match = String(dataUrl || '').match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return null;
+    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.length > 256 * 1024) {
+      throw new Error('Image too large (max 256 KB)');
+    }
+    if (!fs.existsSync(ICONS_DIR)) fs.mkdirSync(ICONS_DIR, { recursive: true });
+    const filename = `ico-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
+    fs.writeFileSync(path.join(ICONS_DIR, filename), buf);
+    return `/icons/${filename}`;
+  }
+
+  getIconFilePath(filename) {
+    const safe = path.basename(String(filename || ''));
+    if (!safe || safe.includes('..')) return null;
+    const full = path.join(ICONS_DIR, safe);
+    return fs.existsSync(full) ? full : null;
+  }
+}
+
+module.exports = { DeckStore };

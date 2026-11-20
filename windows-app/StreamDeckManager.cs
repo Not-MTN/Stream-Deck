@@ -1,0 +1,482 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace StreamDeckManager
+{
+    public class MainForm : Form
+    {
+        private Process serverProcess;
+        private NotifyIcon trayIcon;
+        private Label lblStatus;
+        private ComboBox cmbDevices;
+        private TextBox txtPin;
+        private CheckBox chkSavePin;
+        private CheckBox chkAutoLaunch;
+        private TextBox txtWifiIp;
+        private TextBox txtLog;
+        private Button btnLaunchTablet;
+        private Button btnOpenEditor;
+        private readonly string repoRoot;
+        private readonly string dataDir;
+        private readonly string pinFile;
+        private readonly string autoLaunchFile;
+        private const int Port = 8420;
+
+        public MainForm(string rootDir, bool forceAutoLaunch)
+        {
+            repoRoot = rootDir;
+            dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamDeckManager");
+            Directory.CreateDirectory(dataDir);
+            pinFile = Path.Combine(dataDir, "pin.dat");
+            autoLaunchFile = Path.Combine(dataDir, "autolaunch.flag");
+
+            Text = "Wi-Fi & USB Stream Deck Manager";
+            Size = new Size(560, 515);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.FromArgb(15, 19, 28);
+            ForeColor = Color.FromArgb(241, 245, 249);
+            Font = new Font("Segoe UI", 9.5f);
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+
+            BuildUI();
+            BuildTray();
+            LoadSavedSettings();
+            StartNodeServer();
+            InitStartupSequence(forceAutoLaunch || chkAutoLaunch.Checked);
+        }
+
+        private void BuildUI()
+        {
+            var title = new Label
+            {
+                Text = "Stream Deck PC Manager (USB Cable + Wi-Fi)",
+                Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+                Location = new Point(18, 14),
+                AutoSize = true
+            };
+            Controls.Add(title);
+
+            lblStatus = new Label
+            {
+                Text = "Starting Stream Deck Server...",
+                ForeColor = Color.FromArgb(148, 163, 184),
+                Location = new Point(18, 42),
+                Size = new Size(510, 22)
+            };
+            Controls.Add(lblStatus);
+
+            btnOpenEditor = new Button
+            {
+                Text = "Open Visual Deck Studio",
+                Location = new Point(18, 72),
+                Size = new Size(250, 36),
+                BackColor = Color.FromArgb(37, 99, 235),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnOpenEditor.FlatAppearance.BorderSize = 0;
+            btnOpenEditor.Click += (s, e) => OpenEditorWindow();
+            Controls.Add(btnOpenEditor);
+
+            var btnRestart = new Button
+            {
+                Text = "Restart Server",
+                Location = new Point(280, 72),
+                Size = new Size(120, 36),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnRestart.Click += (s, e) => { StopNodeServer(); StartNodeServer(); };
+            Controls.Add(btnRestart);
+
+            var btnTray = new Button
+            {
+                Text = "Hide to Tray",
+                Location = new Point(410, 72),
+                Size = new Size(118, 36),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnTray.Click += (s, e) => Hide();
+            Controls.Add(btnTray);
+
+            var lblDev = new Label { Text = "Connected Android Tablet (USB / Wi-Fi ADB):", Location = new Point(18, 124), AutoSize = true };
+            Controls.Add(lblDev);
+
+            cmbDevices = new ComboBox
+            {
+                Location = new Point(18, 146),
+                Size = new Size(390, 26),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(11, 14, 20),
+                ForeColor = Color.White
+            };
+            Controls.Add(cmbDevices);
+
+            var btnRefresh = new Button
+            {
+                Text = "Refresh",
+                Location = new Point(418, 145),
+                Size = new Size(110, 27),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnRefresh.Click += async (s, e) => await RefreshDevicesAsync();
+            Controls.Add(btnRefresh);
+
+            var btnUsbTunnel = new Button
+            {
+                Text = "Setup USB Cable Tunnel",
+                Location = new Point(18, 184),
+                Size = new Size(168, 32),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnUsbTunnel.Click += async (s, e) => await PostAdb("/api/adb/reverse", "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\"}");
+            Controls.Add(btnUsbTunnel);
+
+            var btnEnableWifi = new Button
+            {
+                Text = "Enable Wi-Fi ADB",
+                Location = new Point(194, 184),
+                Size = new Size(136, 32),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnEnableWifi.Click += async (s, e) =>
+            {
+                await PostAdb("/api/adb/wifi-enable", "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\"}");
+                await RefreshDevicesAsync();
+            };
+            Controls.Add(btnEnableWifi);
+
+            txtWifiIp = new TextBox
+            {
+                Location = new Point(338, 187),
+                Size = new Size(112, 26),
+                BackColor = Color.FromArgb(11, 14, 20),
+                ForeColor = Color.White,
+                Text = "192.168.1.50"
+            };
+            Controls.Add(txtWifiIp);
+
+            var btnConnIp = new Button
+            {
+                Text = "Connect",
+                Location = new Point(456, 184),
+                Size = new Size(72, 32),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnConnIp.Click += async (s, e) =>
+            {
+                await PostAdb("/api/adb/wifi-connect", "{\"target\":\"" + EscapeJson(txtWifiIp.Text.Trim()) + "\"}");
+                await RefreshDevicesAsync();
+            };
+            Controls.Add(btnConnIp);
+
+            var lblPin = new Label { Text = "Tablet Lockscreen PIN / Password (optional):", Location = new Point(18, 230), AutoSize = true };
+            Controls.Add(lblPin);
+
+            txtPin = new TextBox
+            {
+                Location = new Point(18, 252),
+                Size = new Size(180, 26),
+                UseSystemPasswordChar = true,
+                BackColor = Color.FromArgb(11, 14, 20),
+                ForeColor = Color.White
+            };
+            txtPin.TextChanged += (s, e) => SavePinIfEnabled();
+            Controls.Add(txtPin);
+
+            btnLaunchTablet = new Button
+            {
+                Text = "Wake, Unlock && Launch on Tablet",
+                Location = new Point(210, 248),
+                Size = new Size(318, 34),
+                BackColor = Color.FromArgb(16, 185, 129),
+                ForeColor = Color.Black,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat
+            };
+            btnLaunchTablet.FlatAppearance.BorderSize = 0;
+            btnLaunchTablet.Click += async (s, e) => await LaunchTabletAsync();
+            Controls.Add(btnLaunchTablet);
+
+            chkSavePin = new CheckBox
+            {
+                Text = "Remember PIN securely (Windows DPAPI)",
+                Location = new Point(18, 290),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(203, 213, 225)
+            };
+            chkSavePin.CheckedChanged += (s, e) => SavePinIfEnabled();
+            Controls.Add(chkSavePin);
+
+            chkAutoLaunch = new CheckBox
+            {
+                Text = "Auto-launch tablet when PC Stream Deck opens",
+                Location = new Point(268, 290),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(203, 213, 225)
+            };
+            chkAutoLaunch.CheckedChanged += (s, e) =>
+            {
+                try { File.WriteAllText(autoLaunchFile, chkAutoLaunch.Checked ? "1" : "0"); } catch { }
+            };
+            Controls.Add(chkAutoLaunch);
+
+            txtLog = new TextBox
+            {
+                Location = new Point(18, 324),
+                Size = new Size(510, 140),
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = Color.FromArgb(9, 11, 16),
+                ForeColor = Color.FromArgb(203, 213, 225),
+                Font = new Font("Consolas", 8.5f)
+            };
+            Controls.Add(txtLog);
+        }
+
+        private void LoadSavedSettings()
+        {
+            try
+            {
+                if (File.Exists(autoLaunchFile))
+                {
+                    chkAutoLaunch.Checked = File.ReadAllText(autoLaunchFile).Trim() == "1";
+                }
+                else
+                {
+                    chkAutoLaunch.Checked = true; // Auto-launch enabled by default when clicking Stream Deck!
+                    File.WriteAllText(autoLaunchFile, "1");
+                }
+
+                if (File.Exists(pinFile))
+                {
+                    byte[] enc = File.ReadAllBytes(pinFile);
+                    byte[] dec = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
+                    txtPin.Text = Encoding.UTF8.GetString(dec);
+                    chkSavePin.Checked = true;
+                }
+            }
+            catch { }
+        }
+
+        private void SavePinIfEnabled()
+        {
+            try
+            {
+                if (chkSavePin.Checked && !string.IsNullOrEmpty(txtPin.Text))
+                {
+                    byte[] raw = Encoding.UTF8.GetBytes(txtPin.Text);
+                    byte[] enc = ProtectedData.Protect(raw, null, DataProtectionScope.CurrentUser);
+                    File.WriteAllBytes(pinFile, enc);
+                }
+                else if (!chkSavePin.Checked && File.Exists(pinFile))
+                {
+                    File.Delete(pinFile);
+                }
+            }
+            catch { }
+        }
+
+        private async void InitStartupSequence(bool shouldAutoLaunch)
+        {
+            await Task.Delay(1000);
+            await RefreshDevicesAsync();
+            if (shouldAutoLaunch && cmbDevices.Items.Count > 0)
+            {
+                AppendLog("Auto-launching Stream Deck on tablet...");
+                await LaunchTabletAsync();
+            }
+        }
+
+        private async Task LaunchTabletAsync()
+        {
+            string pin = txtPin.Text;
+            string payload = "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\",\"pin\":\"" + EscapeJson(pin) + "\"}";
+            await PostAdb("/api/adb/launch", payload);
+        }
+
+        private void BuildTray()
+        {
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Open Manager", null, (s, e) => { Show(); WindowState = FormWindowState.Normal; Activate(); });
+            menu.Items.Add("Open Visual Studio", null, (s, e) => OpenEditorWindow());
+            menu.Items.Add("Wake & Launch on Tablet", null, async (s, e) => await LaunchTabletAsync());
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Exit", null, (s, e) => { StopNodeServer(); trayIcon.Visible = false; Application.Exit(); });
+
+            trayIcon = new NotifyIcon
+            {
+                Icon = SystemIcons.Application,
+                Text = "Wi-Fi & USB Stream Deck",
+                Visible = true,
+                ContextMenuStrip = menu
+            };
+            trayIcon.DoubleClick += (s, e) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+                trayIcon.ShowBalloonTip(1500, "Stream Deck Running", "Minimized to tray so your tablet stays connected.", ToolTipIcon.Info);
+                return;
+            }
+            StopNodeServer();
+            base.OnFormClosing(e);
+        }
+
+        private void StartNodeServer()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "node",
+                    Arguments = "server/index.js",
+                    WorkingDirectory = repoRoot,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                serverProcess = Process.Start(psi);
+                lblStatus.Text = "Running on http://localhost:" + Port + " (USB + Wi-Fi ready)";
+                lblStatus.ForeColor = Color.FromArgb(52, 211, 153);
+                AppendLog("Server started on port " + Port);
+            }
+            catch (Exception ex)
+            {
+                lblStatus.Text = "Failed to start Node.js server: " + ex.Message;
+                lblStatus.ForeColor = Color.FromArgb(248, 113, 113);
+                AppendLog("ERROR: " + ex.Message);
+            }
+        }
+
+        private void StopNodeServer()
+        {
+            try
+            {
+                if (serverProcess != null && !serverProcess.HasExited)
+                {
+                    serverProcess.Kill();
+                    serverProcess.WaitForExit(1500);
+                }
+            }
+            catch { }
+        }
+
+        private void OpenEditorWindow()
+        {
+            string url = "http://localhost:" + Port + "/editor";
+            try
+            {
+                Process.Start(new ProcessStartInfo("msedge", "--app=" + url) { UseShellExecute = true });
+            }
+            catch
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+        }
+
+        private string SelectedSerial()
+        {
+            if (cmbDevices.SelectedItem == null) return "";
+            string item = cmbDevices.SelectedItem.ToString();
+            int idx = item.IndexOf(" | ");
+            return idx > 0 ? item.Substring(0, idx) : "";
+        }
+
+        private async Task RefreshDevicesAsync()
+        {
+            try
+            {
+                using (var wc = new WebClient())
+                {
+                    string json = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/adb/status");
+                    cmbDevices.Items.Clear();
+                    int pos = 0;
+                    while ((pos = json.IndexOf("\"serial\":\"", pos, StringComparison.Ordinal)) != -1)
+                    {
+                        pos += 10;
+                        int end = json.IndexOf("\"", pos, StringComparison.Ordinal);
+                        if (end == -1) break;
+                        string serial = json.Substring(pos, end - pos);
+                        cmbDevices.Items.Add(serial + " | Android Tablet");
+                    }
+                    if (cmbDevices.Items.Count > 0) cmbDevices.SelectedIndex = 0;
+                    AppendLog("ADB status checked (" + cmbDevices.Items.Count + " device(s))");
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("ADB check pending: " + ex.Message);
+            }
+        }
+
+        private async Task PostAdb(string path, string jsonBody)
+        {
+            try
+            {
+                using (var wc = new WebClient())
+                {
+                    wc.Headers[HttpRequestHeader.ContentType] = "application/json";
+                    wc.Encoding = Encoding.UTF8;
+                    string res = await wc.UploadStringTaskAsync("http://127.0.0.1:" + Port + path, "POST", jsonBody);
+                    AppendLog(path + " -> " + res);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("ERROR " + path + ": " + ex.Message);
+            }
+        }
+
+        private void AppendLog(string line)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action<string>(AppendLog), line); return; }
+            txtLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + line + Environment.NewLine);
+        }
+
+        private static string EscapeJson(string s)
+        {
+            return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+        }
+
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            string root = Directory.GetCurrentDirectory();
+            bool forceAuto = false;
+            foreach (string a in args)
+            {
+                if (a == "--auto-launch") forceAuto = true;
+                else if (Directory.Exists(a)) root = a;
+            }
+            Application.Run(new MainForm(root, forceAuto));
+        }
+    }
+}
