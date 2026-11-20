@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#000000">
+  <title>Stream Deck</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/deck/deck.css">
+</head>
+<body class="theme-oled low-power">
+  <div id="app" class="app-shell">
+    <!-- Top Status & Quick Controls Bar -->
+    <header id="top-bar" class="top-bar">
+      <div class="top-left">
+        <span id="conn-dot" class="conn-dot is-offline"></span>
+        <span id="conn-label" class="conn-label">Connecting</span>
+        <span id="pc-stats" class="pc-stats">CPU --% · RAM --%</span>
+      </div>
+
+      <div id="volume-wrap" class="volume-wrap">
+        <button id="btn-quick-mute" class="icon-btn" type="button" title="Mute PC">Mute</button>
+        <input id="quick-vol" class="vol-slider" type="range" min="0" max="100" value="65" aria-label="PC Volume">
+        <span id="quick-vol-val" class="vol-val">65%</span>
+      </div>
+
+      <div class="top-right">
+        <button id="btn-dim" class="icon-btn" type="button" title="OLED Dimmer">Dim</button>
+        <button id="btn-fs" class="icon-btn" type="button" title="Fullscreen">Full</button>
+        <a id="link-editor" class="icon-btn" href="/editor" title="Open PC Editor">Edit</a>
+      </div>
+    </header>
+
+    <!-- Page Tabs Strip -->
+    <nav id="page-tabs" class="page-tabs" aria-label="Deck Pages"></nav>
+
+    <!-- Main Full-Height Flex Grid -->
+    <main id="deck-grid" class="deck-grid" aria-live="polite"></main>
+
+    <!-- Toast Feedback -->
+    <div id="toast" class="toast" style="display:none;"></div>
+  </div>
+
+  <!-- PIN Lock Overlay -->
+  <div id="pin-overlay" class="overlay" style="display:none;">
+    <div class="pin-box">
+      <div class="pin-title">Stream Deck Locked</div>
+      <div class="pin-sub">Enter PIN to control PC</div>
+      <input id="pin-input" class="pin-input" type="password" inputmode="numeric" maxlength="12" placeholder="PIN">
+      <div id="pin-err" class="pin-err"></div>
+      <button id="pin-submit" class="pin-btn" type="button">Unlock</button>
+    </div>
+  </div>
+
+  <!-- OLED Screensaver / Dimmer Overlay -->
+  <div id="dim-overlay" class="dim-overlay" style="display:none;">
+    <div id="dim-clock" class="dim-clock">00:00</div>
+    <div class="dim-hint">Tap anywhere to wake</div>
+  </div>
+
+  <script src="/shared/icons.js"></script>
+  <script src="/deck/deck.js"></script>
+</body>
+</html>

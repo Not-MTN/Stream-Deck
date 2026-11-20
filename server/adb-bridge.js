@@ -1,0 +1,348 @@
+'use strict';
+
+const { execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+function findAdbExecutable() {
+  const candidates = [
+    process.env.ADB_PATH,
+    path.join(ROOT_DIR, 'tools', 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb'),
+  ];
+
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const userProfile = process.env.USERPROFILE || '';
+    if (localAppData) {
+      candidates.push(path.join(localAppData, 'Android', 'Sdk', 'platform-tools', 'adb.exe'));
+    }
+    if (userProfile) {
+      candidates.push(path.join(userProfile, 'AppData', 'Local', 'Android', 'Sdk', 'platform-tools', 'adb.exe'));
+      candidates.push(path.join(userProfile, 'platform-tools', 'adb.exe'));
+    }
+    candidates.push('C:\\platform-tools\\adb.exe');
+  }
+
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return process.platform === 'win32' ? 'adb.exe' : 'adb';
+}
+
+function defaultRunner(bin, args, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    execFile(bin, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
+      resolve({
+        ok: !err,
+        code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
+        stdout: String(stdout || '').trim(),
+        stderr: String(stderr || '').trim(),
+        error: err ? err.message : '',
+      });
+    });
+  });
+}
+
+function parseAdbDevices(output) {
+  const lines = String(output || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const devices = [];
+  for (const line of lines) {
+    if (line.startsWith('List of devices')) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length < 2) continue;
+    const serial = parts[0];
+    const status = parts[1];
+    const meta = {};
+    for (let i = 2; i < parts.length; i++) {
+      const idx = parts[i].indexOf(':');
+      if (idx !== -1) {
+        meta[parts[i].slice(0, idx)] = parts[i].slice(idx + 1);
+      }
+    }
+    const isWifi = /^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(serial) || serial.includes('_adb-tls-connect');
+    devices.push({
+      serial,
+      status,
+      transport: isWifi ? 'wifi' : 'usb',
+      model: meta.model ? meta.model.replace(/_/g, ' ') : meta.device || 'Android Device',
+      authorized: status === 'device',
+    });
+  }
+  return devices;
+}
+
+function escapeAdbInputText(text) {
+  // Android `input text` treats spaces as %s and interprets shell metacharacters.
+  // Since execFile avoids shell, we escape characters that Android's `sh -c` on-device parses.
+  return String(text || '').replace(/([\\'"`$&|;<>()\[\]{}*?!~\s])/g, (ch) => {
+    if (ch === ' ') return '%s';
+    return '\\' + ch;
+  });
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function findApkFile() {
+  const candidates = [
+    path.join(ROOT_DIR, 'downloads', 'TabStreamDeck.apk'),
+    path.join(ROOT_DIR, 'android-app', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
+    path.join(ROOT_DIR, 'android-app', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      const stat = fs.statSync(p);
+      return {
+        exists: true,
+        path: p,
+        filename: path.basename(p),
+        sizeKB: Math.round(stat.size / 1024),
+      };
+    }
+  }
+  return { exists: false, path: '', filename: 'TabStreamDeck.apk', sizeKB: 0 };
+}
+
+class AdbBridge {
+  constructor(runner) {
+    this.runner = runner || defaultRunner;
+    this.adbPath = findAdbExecutable();
+  }
+
+  async run(args, timeoutMs = 8000) {
+    this.adbPath = findAdbExecutable();
+    return this.runner(this.adbPath, args, timeoutMs);
+  }
+
+  async checkStatus() {
+    const res = await this.run(['version'], 3000);
+    if (!res.ok) {
+      return {
+        available: false,
+        adbPath: this.adbPath,
+        error: 'ADB not found. Install Android Platform Tools or run setup-adb-windows.ps1.',
+        devices: [],
+      };
+    }
+    const devices = await this.listDevices();
+    return {
+      available: true,
+      adbPath: this.adbPath,
+      version: (res.stdout.split(/\r?\n/)[0] || '').trim(),
+      devices,
+    };
+  }
+
+  async listDevices() {
+    const res = await this.run(['devices', '-l'], 5000);
+    if (!res.ok) return [];
+    return parseAdbDevices(res.stdout);
+  }
+
+  async setupUsbReverse(serial, port = 8420) {
+    const args = serial ? ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`] : ['reverse', `tcp:${port}`, `tcp:${port}`];
+    const res = await this.run(args, 5000);
+    return {
+      ok: res.ok,
+      port,
+      message: res.ok ? `USB tunnel active (tablet localhost:${port} -> PC :${port})` : res.stderr || res.error,
+    };
+  }
+
+  async getTabletIp(serial) {
+    const prefix = serial ? ['-s', serial] : [];
+    const res = await this.run([...prefix, 'shell', 'ip', 'route'], 5000);
+    if (res.ok && res.stdout) {
+      const m = res.stdout.match(/src\s+(\d{1,3}(?:\.\d{1,3}){3})/);
+      if (m) return m[1];
+    }
+    const res2 = await this.run([...prefix, 'shell', 'ip', '-f', 'inet', 'addr', 'show', 'wlan0'], 5000);
+    if (res2.ok && res2.stdout) {
+      const m2 = res2.stdout.match(/inet\s+(\d{1,3}(?:\.\d{1,3}){3})/);
+      if (m2) return m2[1];
+    }
+    return null;
+  }
+
+  async enableWifiAdb(serial, tcpPort = 5555) {
+    const ip = await this.getTabletIp(serial);
+    if (!ip) {
+      return { ok: false, error: 'Could not detect tablet Wi-Fi IP. Ensure tablet Wi-Fi is on.' };
+    }
+    const prefix = serial ? ['-s', serial] : [];
+    const tcpRes = await this.run([...prefix, 'tcpip', String(tcpPort)], 6000);
+    if (!tcpRes.ok) {
+      return { ok: false, error: tcpRes.stderr || tcpRes.error || 'Failed to enable tcpip mode' };
+    }
+    await sleep(1200);
+    const connRes = await this.run(['connect', `${ip}:${tcpPort}`], 6000);
+    const connected = connRes.ok && !/unable|failed|refused/i.test(connRes.stdout);
+    return {
+      ok: connected,
+      target: `${ip}:${tcpPort}`,
+      message: connected ? `Connected wirelessly to ${ip}:${tcpPort}` : connRes.stdout || connRes.stderr,
+    };
+  }
+
+  async connectWifiAdb(ipOrHostPort) {
+    const target = String(ipOrHostPort || '').includes(':') ? ipOrHostPort : `${ipOrHostPort}:5555`;
+    const res = await this.run(['connect', target], 6000);
+    const ok = res.ok && !/unable|failed|refused/i.test(res.stdout);
+    return { ok, target, message: res.stdout || res.stderr || res.error };
+  }
+
+  async isPackageInstalled(serial, packageName) {
+    const prefix = serial ? ['-s', serial] : [];
+    const res = await this.run([...prefix, 'shell', 'pm', 'path', packageName], 4000);
+    return res.ok && res.stdout.includes('package:');
+  }
+
+  async launchOnTablet({
+    serial = '',
+    pin = '',
+    port = 8420,
+    deckUrl = '',
+    packageName = 'com.streamdeck.tab',
+    activityName = 'com.streamdeck.tab/.MainActivity',
+  } = {}) {
+    const devices = await this.listDevices();
+    if (!devices.length) {
+      return { ok: false, error: 'No Android tablet detected over USB or Wi-Fi ADB.' };
+    }
+    const chosen = serial ? devices.find((d) => d.serial === serial) : devices.find((d) => d.authorized) || devices[0];
+    if (!chosen) {
+      return { ok: false, error: `Device ${serial} not found.` };
+    }
+    if (!chosen.authorized) {
+      return {
+        ok: false,
+        error: `Tablet (${chosen.serial}) is "${chosen.status}". Tap "Allow USB debugging" on your Samsung Tab S2 screen.`,
+      };
+    }
+
+    const prefix = ['-s', chosen.serial];
+    const steps = [];
+
+    // 1. Setup USB reverse tunnel automatically if connected via USB cable
+    if (chosen.transport === 'usb') {
+      const rev = await this.setupUsbReverse(chosen.serial, port);
+      steps.push(rev.ok ? 'USB reverse tunnel ready' : 'USB reverse skipped');
+    }
+
+    // 2. Wake up screen
+    await this.run([...prefix, 'shell', 'input', 'keyevent', '224'], 4000);
+    await sleep(350);
+    steps.push('Screen woken');
+
+    // 3. Check keyguard / lock state
+    const winRes = await this.run([...prefix, 'shell', 'dumpsys', 'window'], 4000);
+    const isLocked =
+      /mShowingLockscreen=true/i.test(winRes.stdout) ||
+      /isStatusBarKeyguard=true/i.test(winRes.stdout) ||
+      /KeyguardStateMonitor[\s\S]*isShowing=true/i.test(winRes.stdout);
+
+    if (isLocked || pin) {
+      // Dismiss swipe-only lockscreen / bring up PIN prompt on Android 5-7 (Tab S2)
+      await this.run([...prefix, 'shell', 'wm', 'dismiss-keyguard'], 3000);
+      await this.run([...prefix, 'shell', 'input', 'swipe', '500', '1300', '500', '350', '180'], 3000);
+      await sleep(350);
+
+      if (pin) {
+        // Never log the actual PIN!
+        await this.run([...prefix, 'shell', 'input', 'text', escapeAdbInputText(pin)], 4000);
+        await sleep(150);
+        await this.run([...prefix, 'shell', 'input', 'keyevent', '66'], 3000);
+        await sleep(450);
+        steps.push('Unlock PIN sent');
+      } else {
+        steps.push('Keyguard dismissed');
+      }
+    }
+
+    // 4. Determine target URL (localhost over USB reverse, or PC LAN Wi-Fi URL)
+    const targetUrl =
+      chosen.transport === 'usb'
+        ? `http://127.0.0.1:${port}/`
+        : deckUrl || `http://127.0.0.1:${port}/`;
+
+    // 5. Launch native Android Stream Deck app if installed; otherwise open in Chrome/browser
+    const hasNativeApp = await this.isPackageInstalled(chosen.serial, packageName);
+    if (hasNativeApp) {
+      const launchRes = await this.run(
+        [
+          ...prefix,
+          'shell',
+          'am',
+          'start',
+          '-n',
+          activityName,
+          '--es',
+          'deck_url',
+          targetUrl,
+          '--ez',
+          'keep_awake',
+          'true',
+        ],
+        5000
+      );
+      steps.push(launchRes.ok ? 'Launched Stream Deck Android App' : 'App launch failed');
+      return {
+        ok: launchRes.ok,
+        serial: chosen.serial,
+        transport: chosen.transport,
+        mode: 'native_app',
+        steps,
+        message: launchRes.ok ? `Launched on ${chosen.model} (${chosen.transport.toUpperCase()})` : launchRes.stderr || launchRes.error,
+      };
+    }
+
+    // Browser fallback (Chrome / default browser)
+    const viewRes = await this.run(
+      [...prefix, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', targetUrl],
+      5000
+    );
+    steps.push(viewRes.ok ? 'Opened Stream Deck in Tablet Browser' : 'Browser launch failed');
+    return {
+      ok: viewRes.ok,
+      serial: chosen.serial,
+      transport: chosen.transport,
+      mode: 'browser_fallback',
+      steps,
+      message: viewRes.ok
+        ? `Opened in browser on ${chosen.model} (${chosen.transport.toUpperCase()})`
+        : viewRes.stderr || viewRes.error,
+    };
+  }
+
+  async installApk(serial = '') {
+    const apk = findApkFile();
+    if (!apk.exists) {
+      return {
+        ok: false,
+        error: 'APK file not built yet. Run build-android-apk.bat or place TabStreamDeck.apk in downloads/.',
+      };
+    }
+    const args = serial ? ['-s', serial, 'install', '-r', '-d', apk.path] : ['install', '-r', '-d', apk.path];
+    const res = await this.run(args, 45000);
+    const ok = res.ok && /success/i.test(res.stdout + ' ' + res.stderr);
+    return {
+      ok,
+      apk: apk.filename,
+      message: ok ? `Installed ${apk.filename} (${apk.sizeKB} KB) on tablet!` : res.stderr || res.stdout || res.error,
+    };
+  }
+}
+
+module.exports = {
+  AdbBridge,
+  parseAdbDevices,
+  escapeAdbInputText,
+  findAdbExecutable,
+  findApkFile,
+};

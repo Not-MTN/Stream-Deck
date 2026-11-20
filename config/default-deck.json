@@ -1,0 +1,502 @@
+{
+  "version": 1,
+  "name": "My Windows Stream Deck",
+  "settings": {
+    "pin": "",
+    "theme": "oled",
+    "lowPowerMode": true,
+    "showTopBar": true,
+    "showPageTabs": true,
+    "showVolumeBar": true,
+    "hapticFeedback": true,
+    "soundFeedback": false,
+    "screensaverMinutes": 0,
+    "obs": {
+      "enabled": false,
+      "url": "ws://127.0.0.1:4455",
+      "password": ""
+    }
+  },
+  "pages": [
+    {
+      "id": "home",
+      "name": "Home",
+      "icon": "home",
+      "cols": 4,
+      "rows": 3,
+      "buttons": [
+        {
+          "id": "btn-play",
+          "slot": 0,
+          "label": "Play / Pause",
+          "icon": "play_pause",
+          "color": "#10b981",
+          "type": "media",
+          "config": { "action": "play_pause" }
+        },
+        {
+          "id": "btn-prev",
+          "slot": 1,
+          "label": "Prev Track",
+          "icon": "skip_back",
+          "color": "#3b82f6",
+          "type": "media",
+          "config": { "action": "prev" }
+        },
+        {
+          "id": "btn-next",
+          "slot": 2,
+          "label": "Next Track",
+          "icon": "skip_forward",
+          "color": "#3b82f6",
+          "type": "media",
+          "config": { "action": "next" }
+        },
+        {
+          "id": "btn-mute",
+          "slot": 3,
+          "label": "Mute PC",
+          "icon": "volume_x",
+          "color": "#ef4444",
+          "type": "media",
+          "config": { "action": "mute" }
+        },
+        {
+          "id": "btn-voldown",
+          "slot": 4,
+          "label": "Vol -",
+          "icon": "volume_down",
+          "color": "#6366f1",
+          "type": "media",
+          "config": { "action": "vol_down" }
+        },
+        {
+          "id": "btn-volup",
+          "slot": 5,
+          "label": "Vol +",
+          "icon": "volume_up",
+          "color": "#6366f1",
+          "type": "media",
+          "config": { "action": "vol_up" }
+        },
+        {
+          "id": "btn-copy",
+          "slot": 6,
+          "label": "Copy",
+          "icon": "copy",
+          "color": "#0ea5e9",
+          "type": "hotkey",
+          "config": { "keys": "Ctrl+C" }
+        },
+        {
+          "id": "btn-paste",
+          "slot": 7,
+          "label": "Paste",
+          "icon": "clipboard",
+          "color": "#0ea5e9",
+          "type": "hotkey",
+          "config": { "keys": "Ctrl+V" }
+        },
+        {
+          "id": "btn-snip",
+          "slot": 8,
+          "label": "Screenshot",
+          "icon": "camera",
+          "color": "#f59e0b",
+          "type": "system",
+          "config": { "action": "snipping_tool" }
+        },
+        {
+          "id": "btn-sysmon",
+          "slot": 9,
+          "label": "PC Monitor",
+          "icon": "cpu",
+          "color": "#14b8a6",
+          "type": "widget",
+          "config": { "widget": "sys_monitor" }
+        },
+        {
+          "id": "btn-lock",
+          "slot": 10,
+          "label": "Lock PC",
+          "icon": "lock",
+          "color": "#f43f5e",
+          "type": "system",
+          "config": { "action": "lock" }
+        },
+        {
+          "id": "btn-to-apps",
+          "slot": 11,
+          "label": "Apps & Web",
+          "icon": "grid",
+          "color": "#8b5cf6",
+          "type": "nav_page",
+          "config": { "pageId": "apps" }
+        }
+      ]
+    },
+    {
+      "id": "apps",
+      "name": "Apps & Web",
+      "icon": "grid",
+      "cols": 4,
+      "rows": 3,
+      "buttons": [
+        {
+          "id": "btn-apps-home",
+          "slot": 0,
+          "label": "Home",
+          "icon": "arrow_left",
+          "color": "#64748b",
+          "type": "nav_page",
+          "config": { "pageId": "home" }
+        },
+        {
+          "id": "btn-explorer",
+          "slot": 1,
+          "label": "Explorer",
+          "icon": "folder",
+          "color": "#eab308",
+          "type": "hotkey",
+          "config": { "keys": "Win+E" }
+        },
+        {
+          "id": "btn-calc",
+          "slot": 2,
+          "label": "Calculator",
+          "icon": "hash",
+          "color": "#3b82f6",
+          "type": "launch",
+          "config": { "target": "calc.exe", "args": "" }
+        },
+        {
+          "id": "btn-notepad",
+          "slot": 3,
+          "label": "Notepad",
+          "icon": "file_text",
+          "color": "#06b6d4",
+          "type": "launch",
+          "config": { "target": "notepad.exe", "args": "" }
+        },
+        {
+          "id": "btn-taskmgr",
+          "slot": 4,
+          "label": "Task Mgr",
+          "icon": "activity",
+          "color": "#ef4444",
+          "type": "system",
+          "config": { "action": "task_manager" }
+        },
+        {
+          "id": "btn-desk-l",
+          "slot": 5,
+          "label": "Desktop ◀",
+          "icon": "chevron_left",
+          "color": "#6366f1",
+          "type": "system",
+          "config": { "action": "desktop_left" }
+        },
+        {
+          "id": "btn-desk-r",
+          "slot": 6,
+          "label": "Desktop ▶",
+          "icon": "chevron_right",
+          "color": "#6366f1",
+          "type": "system",
+          "config": { "action": "desktop_right" }
+        },
+        {
+          "id": "btn-minall",
+          "slot": 7,
+          "label": "Show Desktop",
+          "icon": "monitor",
+          "color": "#0ea5e9",
+          "type": "system",
+          "config": { "action": "minimize_all" }
+        },
+        {
+          "id": "btn-yt",
+          "slot": 8,
+          "label": "YouTube",
+          "icon": "youtube",
+          "color": "#ef4444",
+          "type": "open_url",
+          "config": { "url": "https://www.youtube.com" }
+        },
+        {
+          "id": "btn-pomodoro",
+          "slot": 9,
+          "label": "Focus 25m",
+          "icon": "timer",
+          "color": "#f97316",
+          "type": "timer",
+          "config": { "mode": "countdown", "seconds": 1500 }
+        },
+        {
+          "id": "btn-clock",
+          "slot": 10,
+          "label": "Clock",
+          "icon": "clock",
+          "color": "#14b8a6",
+          "type": "widget",
+          "config": { "widget": "clock" }
+        },
+        {
+          "id": "btn-to-obs",
+          "slot": 11,
+          "label": "OBS & Calls",
+          "icon": "video",
+          "color": "#a855f7",
+          "type": "nav_page",
+          "config": { "pageId": "obs" }
+        }
+      ]
+    },
+    {
+      "id": "obs",
+      "name": "OBS & Calls",
+      "icon": "video",
+      "cols": 4,
+      "rows": 3,
+      "buttons": [
+        {
+          "id": "btn-obs-home",
+          "slot": 0,
+          "label": "Home",
+          "icon": "arrow_left",
+          "color": "#64748b",
+          "type": "nav_page",
+          "config": { "pageId": "home" }
+        },
+        {
+          "id": "btn-obs-stream",
+          "slot": 1,
+          "label": "Go Live",
+          "icon": "radio",
+          "color": "#ef4444",
+          "type": "obs",
+          "config": { "action": "toggle_stream" }
+        },
+        {
+          "id": "btn-obs-rec",
+          "slot": 2,
+          "label": "Record",
+          "icon": "circle",
+          "color": "#f43f5e",
+          "type": "obs",
+          "config": { "action": "toggle_record" }
+        },
+        {
+          "id": "btn-obs-replay",
+          "slot": 3,
+          "label": "Save Replay",
+          "icon": "bookmark",
+          "color": "#f59e0b",
+          "type": "obs",
+          "config": { "action": "save_replay" }
+        },
+        {
+          "id": "btn-obs-mic",
+          "slot": 4,
+          "label": "OBS Mic",
+          "icon": "mic_off",
+          "color": "#ec4899",
+          "type": "obs",
+          "config": { "action": "toggle_mute", "inputName": "Mic/Aux" }
+        },
+        {
+          "id": "btn-call-mute",
+          "slot": 5,
+          "label": "Call Mute",
+          "icon": "mic",
+          "color": "#10b981",
+          "type": "toggle",
+          "config": {
+            "activeLabel": "Mic Muted",
+            "activeColor": "#ef4444",
+            "activeIcon": "mic_off",
+            "onAction": { "type": "hotkey", "config": { "keys": "Ctrl+Shift+M" } },
+            "offAction": { "type": "hotkey", "config": { "keys": "Ctrl+Shift+M" } }
+          }
+        },
+        {
+          "id": "btn-cam-toggle",
+          "slot": 6,
+          "label": "Toggle Cam",
+          "icon": "video",
+          "color": "#3b82f6",
+          "type": "hotkey",
+          "config": { "keys": "Ctrl+Shift+O" }
+        },
+        {
+          "id": "btn-scene-1",
+          "slot": 7,
+          "label": "Scene: Main",
+          "icon": "layers",
+          "color": "#8b5cf6",
+          "type": "obs",
+          "config": { "action": "set_scene", "sceneName": "Main" }
+        },
+        {
+          "id": "btn-scene-2",
+          "slot": 8,
+          "label": "Scene: Screen",
+          "icon": "monitor",
+          "color": "#8b5cf6",
+          "type": "obs",
+          "config": { "action": "set_scene", "sceneName": "Screen" }
+        },
+        {
+          "id": "btn-stopwatch",
+          "slot": 9,
+          "label": "Stopwatch",
+          "icon": "timer",
+          "color": "#06b6d4",
+          "type": "timer",
+          "config": { "mode": "stopwatch", "seconds": 0 }
+        },
+        {
+          "id": "btn-chime",
+          "slot": 10,
+          "label": "Alert Sound",
+          "icon": "bell",
+          "color": "#eab308",
+          "type": "sound",
+          "config": { "target": "tablet", "tone": "chime" }
+        },
+        {
+          "id": "btn-to-dev",
+          "slot": 11,
+          "label": "Dev & Macros",
+          "icon": "terminal",
+          "color": "#10b981",
+          "type": "nav_page",
+          "config": { "pageId": "dev" }
+        }
+      ]
+    },
+    {
+      "id": "dev",
+      "name": "Dev & Macros",
+      "icon": "terminal",
+      "cols": 4,
+      "rows": 3,
+      "buttons": [
+        {
+          "id": "btn-dev-home",
+          "slot": 0,
+          "label": "Home",
+          "icon": "arrow_left",
+          "color": "#64748b",
+          "type": "nav_page",
+          "config": { "pageId": "home" }
+        },
+        {
+          "id": "btn-vscode",
+          "slot": 1,
+          "label": "VS Code",
+          "icon": "code",
+          "color": "#3b82f6",
+          "type": "launch",
+          "config": { "target": "code", "args": "" }
+        },
+        {
+          "id": "btn-wt",
+          "slot": 2,
+          "label": "Terminal",
+          "icon": "terminal",
+          "color": "#10b981",
+          "type": "launch",
+          "config": { "target": "wt.exe", "args": "" }
+        },
+        {
+          "id": "btn-snippet",
+          "slot": 3,
+          "label": "Quick Sign",
+          "icon": "type",
+          "color": "#0ea5e9",
+          "type": "type_text",
+          "config": { "text": "Best regards,\n", "mode": "clipboard" }
+        },
+        {
+          "id": "btn-multi-work",
+          "slot": 4,
+          "label": "Work Mode",
+          "icon": "zap",
+          "color": "#f59e0b",
+          "type": "multi",
+          "config": {
+            "steps": [
+              { "type": "volume_set", "config": { "volume": 35 } },
+              { "type": "delay", "config": { "ms": 200 } },
+              { "type": "open_url", "config": { "url": "https://github.com" } }
+            ]
+          }
+        },
+        {
+          "id": "btn-undo",
+          "slot": 5,
+          "label": "Undo",
+          "icon": "rotate_ccw",
+          "color": "#6366f1",
+          "type": "hotkey",
+          "config": { "keys": "Ctrl+Z" }
+        },
+        {
+          "id": "btn-redo",
+          "slot": 6,
+          "label": "Redo",
+          "icon": "rotate_cw",
+          "color": "#6366f1",
+          "type": "hotkey",
+          "config": { "keys": "Ctrl+Y" }
+        },
+        {
+          "id": "btn-alttab",
+          "slot": 7,
+          "label": "Switch App",
+          "icon": "layers",
+          "color": "#8b5cf6",
+          "type": "hotkey",
+          "config": { "keys": "Alt+Tab" }
+        },
+        {
+          "id": "btn-closetab",
+          "slot": 8,
+          "label": "Close Tab",
+          "icon": "x",
+          "color": "#ef4444",
+          "type": "hotkey",
+          "config": { "keys": "Ctrl+W" }
+        },
+        {
+          "id": "btn-webhook",
+          "slot": 9,
+          "label": "Webhook Ping",
+          "icon": "globe",
+          "color": "#14b8a6",
+          "type": "http",
+          "config": { "method": "GET", "url": "https://httpbin.org/get", "body": "" }
+        },
+        {
+          "id": "btn-shell",
+          "slot": 10,
+          "label": "IP Check",
+          "icon": "wifi",
+          "color": "#06b6d4",
+          "type": "shell",
+          "config": { "command": "hostname", "shell": "powershell" }
+        },
+        {
+          "id": "btn-displayoff",
+          "slot": 11,
+          "label": "Display Off",
+          "icon": "moon",
+          "color": "#64748b",
+          "type": "system",
+          "config": { "action": "display_off" }
+        }
+      ]
+    }
+  ]
+}

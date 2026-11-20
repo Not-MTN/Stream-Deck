@@ -1,0 +1,215 @@
+'use strict';
+
+const http = require('http');
+const https = require('https');
+
+function sendHttpRequest({ method = 'GET', url, headers = {}, body = '' }) {
+  return new Promise((resolve) => {
+    if (!url || !/^https?:\/\//i.test(url)) {
+      return resolve({ ok: false, error: 'HTTP URL must start with http:// or https://' });
+    }
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (err) {
+      return resolve({ ok: false, error: err.message });
+    }
+    const lib = parsed.protocol === 'https:' ? https : http;
+    const reqHeaders = { ...headers };
+    const hasBody = body && !['GET', 'HEAD'].includes(String(method).toUpperCase());
+    if (hasBody && !reqHeaders['Content-Type'] && !reqHeaders['content-type']) {
+      reqHeaders['Content-Type'] = 'application/json';
+    }
+    const req = lib.request(
+      parsed,
+      {
+        method: String(method).toUpperCase(),
+        headers: reqHeaders,
+        timeout: 6000,
+      },
+      (res) => {
+        let chunks = '';
+        res.on('data', (d) => {
+          if (chunks.length < 1024) chunks += d.toString('utf8');
+        });
+        res.on('end', () => {
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 400,
+            status: res.statusCode,
+            preview: chunks.slice(0, 200),
+          });
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ ok: false, error: 'HTTP request timeout' });
+    });
+    req.on('error', (err) => {
+      resolve({ ok: false, error: err.message });
+    });
+    if (hasBody) req.write(typeof body === 'string' ? body : JSON.stringify(body));
+    req.end();
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, Math.min(30000, Math.max(0, Number(ms) || 0))));
+}
+
+class ActionExecutor {
+  constructor({ store, bridge, obs, onLog, onStateChange }) {
+    this.store = store;
+    this.bridge = bridge;
+    this.obs = obs;
+    this.onLog = onLog || (() => {});
+    this.onStateChange = onStateChange || (() => {});
+    this.logs = [];
+  }
+
+  _recordLog(entry) {
+    const item = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ts: Date.now(),
+      ...entry,
+    };
+    this.logs.unshift(item);
+    if (this.logs.length > 80) this.logs.length = 80;
+    this.onLog(item);
+    return item;
+  }
+
+  async triggerButton(buttonId, clientMeta = {}) {
+    const found = this.store.findButton(buttonId);
+    if (!found) {
+      return { ok: false, error: `Button not found: ${buttonId}` };
+    }
+    const { button } = found;
+    const isHold = Boolean(clientMeta.hold && button.holdAction && button.holdAction.type);
+    const execType = isHold ? button.holdAction.type : button.type;
+    const execConfig = isHold ? button.holdAction.config || {} : button.config || {};
+
+    const start = Date.now();
+    const res = await this.executeAction(execType, execConfig, button);
+    const durationMs = Date.now() - start;
+
+    this._recordLog({
+      buttonId: button.id,
+      label: isHold ? `${button.label} (Hold)` : button.label,
+      type: execType,
+      ok: Boolean(res && res.ok),
+      simulated: Boolean(res && res.simulated),
+      message: (res && (res.message || res.error || (res.status ? `HTTP ${res.status}` : ''))) || 'Done',
+      durationMs,
+      device: clientMeta.deviceName || 'Deck',
+    });
+
+    return { ...res, buttonId: button.id, hold: isHold, durationMs };
+  }
+
+  async executeAction(type, config = {}, button = null) {
+    switch (type) {
+      case 'hotkey':
+        return this.bridge.sendHotkey(config.keys);
+
+      case 'media': {
+        const res = await this.bridge.tapMediaKey(config.action || 'play_pause');
+        if (typeof res.volume === 'number') {
+          this.onStateChange({ volume: res.volume, muted: Boolean(res.muted) });
+        }
+        return res;
+      }
+
+      case 'volume_set': {
+        const res = await this.bridge.setVolume(config.volume);
+        if (typeof res.volume === 'number') {
+          this.onStateChange({ volume: res.volume, muted: Boolean(res.muted) });
+        }
+        return res;
+      }
+
+      case 'type_text':
+        return this.bridge.typeText(config.text || '', config.mode || 'clipboard');
+
+      case 'launch':
+        return this.bridge.launchApp(config.target, config.args || '');
+
+      case 'open_url':
+        return this.bridge.openUrl(config.url);
+
+      case 'system':
+        return this.bridge.systemAction(config.action);
+
+      case 'notify':
+        return this.bridge.showNotification(config.title || 'Stream Deck', config.text || 'Triggered from tablet');
+
+      case 'shell':
+        return this.bridge.runShell(config.command, config.shell || 'powershell');
+
+      case 'http':
+        return sendHttpRequest({
+          method: config.method || 'GET',
+          url: config.url,
+          headers: config.headers || {},
+          body: config.body || '',
+        });
+
+      case 'obs':
+        return this.obs.execute(config.action, config);
+
+      case 'sound':
+        if (config.target === 'tablet') {
+          return { ok: true, clientSound: config.tone || 'chime', message: 'Playing alert on tablet' };
+        }
+        return this.bridge.playSound(config.path);
+
+      case 'toggle': {
+        const btnId = button ? button.id : config.id || 'toggle';
+        const nextActive = !this.store.toggleStates[btnId];
+        this.store.toggleStates[btnId] = nextActive;
+        this.onStateChange({ toggleStates: { ...this.store.toggleStates } });
+        const branch = nextActive ? config.onAction : config.offAction;
+        let subRes = { ok: true };
+        if (branch && branch.type) {
+          subRes = await this.executeAction(branch.type, branch.config || {});
+        }
+        return { ...subRes, active: nextActive };
+      }
+
+      case 'multi': {
+        const steps = Array.isArray(config.steps) ? config.steps : [];
+        const results = [];
+        for (const step of steps) {
+          if (step.type === 'delay') {
+            await sleep(step.config && step.config.ms);
+            results.push({ ok: true, delay: step.config && step.config.ms });
+          } else {
+            const r = await this.executeAction(step.type, step.config || {});
+            results.push(r);
+          }
+        }
+        const allOk = results.every((r) => r && r.ok !== false);
+        return {
+          ok: allOk,
+          simulated: results.some((r) => r && r.simulated),
+          message: `Ran ${steps.length} macro step(s)`,
+          steps: results,
+        };
+      }
+
+      case 'delay':
+        await sleep(config.ms || 200);
+        return { ok: true, message: `Delayed ${config.ms || 200}ms` };
+
+      case 'nav_page':
+      case 'timer':
+      case 'widget':
+        return { ok: true, clientOnly: true, message: `Handled on tablet (${type})` };
+
+      default:
+        return { ok: false, error: `Unsupported action type: ${type}` };
+    }
+  }
+}
+
+module.exports = { ActionExecutor };
