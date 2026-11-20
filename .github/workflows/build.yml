@@ -82,19 +82,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
+          ls -laR release-artifacts
+          APK_FILE=$(find release-artifacts -type f -name "TabStreamDeck.apk" | head -n 1)
+          EXE_FILE=$(find release-artifacts -type f -name "StreamDeckManager.exe" | head -n 1)
+          ZIP_FILE=$(find release-artifacts -type f -name "StreamDeck-Windows.zip" | head -n 1)
           TAG="${GITHUB_REF_NAME}"
           NOTES="Stream Deck ${TAG} — Windows PC + Samsung Galaxy Tab S2 (Android 5.0–7.0)\n\n### Downloads\n- **Android (Tab S2 / Android 5.0+):** \`TabStreamDeck.apk\`\n- **Windows PC (Full Bundle):** \`StreamDeck-Windows.zip\` (extract and run \`windows-app\\StreamDeckManager.exe\` or \`start-windows.bat\`)\n- **Windows Tray App Only:** \`StreamDeckManager.exe\`"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" \
-              release-artifacts/TabStreamDeck-APK/TabStreamDeck.apk \
-              release-artifacts/StreamDeckManager-Windows/StreamDeckManager.exe \
-              release-artifacts/StreamDeckManager-Windows/StreamDeck-Windows.zip \
-              --clobber
+            gh release upload "$TAG" "$APK_FILE" "$EXE_FILE" "$ZIP_FILE" --clobber
           else
-            gh release create "$TAG" \
-              release-artifacts/TabStreamDeck-APK/TabStreamDeck.apk \
-              release-artifacts/StreamDeckManager-Windows/StreamDeckManager.exe \
-              release-artifacts/StreamDeckManager-Windows/StreamDeck-Windows.zip \
+            gh release create "$TAG" "$APK_FILE" "$EXE_FILE" "$ZIP_FILE" \
+              --target "$GITHUB_SHA" \
               --title "Stream Deck ${TAG}" \
               --notes "$(printf '%b' "$NOTES")"
           fi
