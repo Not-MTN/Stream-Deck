@@ -8,16 +8,20 @@ echo =======================================================
 echo.
 
 :: 1. Check Node.js
-where node >nul 2>nul
-if %errorlevel% neq 0 (
+set "NODE_EXE="
+where node >nul 2>nul && set "NODE_EXE=node"
+if "%NODE_EXE%"=="" if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
+if "%NODE_EXE%"=="" if exist "%LocalAppData%\Programs\nodejs\node.exe" set "NODE_EXE=%LocalAppData%\Programs\nodejs\node.exe"
+
+if "%NODE_EXE%"=="" (
   echo [1/4] Node.js not found. Installing Node.js LTS via winget...
   where winget >nul 2>nul
   if %errorlevel% equ 0 (
     winget install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
     set "PATH=%PATH%;%ProgramFiles%\nodejs"
+    if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
   )
-  where node >nul 2>nul
-  if %errorlevel% neq 0 (
+  if "%NODE_EXE%"=="" (
     echo [ACTION NEEDED] Please install Node.js LTS from https://nodejs.org/ and run this file again.
     start https://nodejs.org/
     pause
@@ -44,13 +48,13 @@ if not exist "downloads\TabStreamDeck.apk" (
   echo [3/4] TabStreamDeck.apk is already ready!
 )
 
-:: 4. Open Windows Firewall Port 8420 (best effort, silent if non-admin)
-netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (TCP 8420)" >nul 2>nul
+:: 4. Ensure Windows Firewall allows TCP 8420 and UDP 8421 on ANY profile (Public or Private Wi-Fi)
+netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (UDP 8421)" >nul 2>nul
 if %errorlevel% neq 0 (
-  echo [4/4] Adding Windows Firewall rule for port 8420...
-  netsh advfirewall firewall add rule name="Wi-Fi Stream Deck (TCP 8420)" dir=in action=allow protocol=TCP localport=8420 profile=private >nul 2>nul
+  echo [4/4] Opening Windows Firewall (TCP 8420 + UDP 8421) so your tablet can connect...
+  powershell -NoProfile -Command "Start-Process -Wait -Verb RunAs -FilePath 'cmd.exe' -ArgumentList '/c netsh advfirewall firewall delete rule name=\"Wi-Fi Stream Deck (TCP 8420)\" & netsh advfirewall firewall delete rule name=\"Wi-Fi Stream Deck (UDP 8421)\" & netsh advfirewall firewall add rule name=\"Wi-Fi Stream Deck (TCP 8420)\" dir=in action=allow protocol=TCP localport=8420 profile=any & netsh advfirewall firewall add rule name=\"Wi-Fi Stream Deck (UDP 8421)\" dir=in action=allow protocol=UDP localport=8421 profile=any'"
 ) else (
-  echo [4/4] Firewall rule is ready.
+  echo [4/4] Firewall rules are ready.
 )
 
 echo.

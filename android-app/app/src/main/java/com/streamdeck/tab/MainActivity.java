@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.net.DhcpInfo;
 import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -245,20 +246,40 @@ public class MainActivity extends Activity {
         });
     }
 
+    private InetAddress getSubnetBroadcastAddress() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null) return null;
+            DhcpInfo dhcp = wm.getDhcpInfo();
+            if (dhcp == null || dhcp.ipAddress == 0 || dhcp.netmask == 0) return null;
+            int broadcast = (dhcp.ipAddress & dhcp.netmask) | ~dhcp.netmask;
+            byte[] quads = new byte[4];
+            for (int k = 0; k < 4; k++) {
+                quads[k] = (byte) ((broadcast >> (k * 8)) & 0xFF);
+            }
+            return InetAddress.getByAddress(quads);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private String discoverPcUrlOnLan() {
         DatagramSocket socket = null;
         try {
             socket = new DatagramSocket();
             socket.setBroadcast(true);
-            socket.setSoTimeout(1200);
+            socket.setSoTimeout(1600);
             byte[] query = "STREAM_DECK_DISCOVER".getBytes("UTF-8");
-            DatagramPacket packet = new DatagramPacket(
+            InetAddress subnetBcast = getSubnetBroadcastAddress();
+            if (subnetBcast != null) {
+                socket.send(new DatagramPacket(query, query.length, subnetBcast, DISCOVERY_PORT));
+            }
+            socket.send(new DatagramPacket(
                     query,
                     query.length,
                     InetAddress.getByName("255.255.255.255"),
                     DISCOVERY_PORT
-            );
-            socket.send(packet);
+            ));
             byte[] buf = new byte[1024];
             DatagramPacket resp = new DatagramPacket(buf, buf.length);
             socket.receive(resp);
