@@ -9,7 +9,7 @@
   <title>Stream Deck</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/deck/deck.css">
+  <link rel="stylesheet" href="/deck/deck.css?v=113">
 </head>
 <body class="theme-oled low-power">
   <div id="app" class="app-shell">
@@ -31,12 +31,12 @@
       <div class="top-right">
         <button id="btn-remote" class="icon-btn" type="button" title="Mouse, Keyboard &amp; Clipboard">Pad</button>
         <button id="btn-dim" class="icon-btn" type="button" title="Desk Clock &amp; OLED Dimmer">Clock</button>
-        <button id="btn-tools-menu" class="icon-btn" type="button" title="More Tools">Tools ▾</button>
+        <button id="btn-tools-menu" class="icon-btn" type="button" aria-haspopup="true" aria-expanded="false" title="More Tools">Tools ▾</button>
       </div>
     </header>
 
     <!-- Tools Dropdown Drawer (top-level inside app so never clipped by top-bar) -->
-    <div id="tools-menu" class="tools-menu" style="display:none;">
+    <div id="tools-menu" class="tools-menu">
       <button id="btn-tools-audio" class="tools-item" type="button">Switch PC Audio Output</button>
       <button id="btn-swipe-lock" class="tools-item" type="button">Swipe: Unlocked</button>
       <button id="btn-chat" class="tools-item" type="button">Live Stream Chat</button>
@@ -171,7 +171,7 @@
     </div>
   </div>
 
-  <script src="/shared/icons.js"></script>
-  <script src="/deck/deck.js"></script>
+  <script src="/shared/icons.js?v=113"></script>
+  <script src="/deck/deck.js?v=113"></script>
 </body>
 </html>

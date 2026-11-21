@@ -164,16 +164,22 @@ body.theme-slate .top-bar {
 }
 
 .tools-menu {
+  display: none;
   position: fixed;
   top: 56px;
   right: 12px;
-  min-width: 210px;
+  min-width: 220px;
+  max-width: calc(100vw - 24px);
   background-color: #0e131d;
   border: 1px solid #3b82f6;
   border-radius: 12px;
   padding: 6px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85);
   z-index: 9999;
+}
+
+.tools-menu.is-open {
+  display: block;
 }
 
 .tools-item {

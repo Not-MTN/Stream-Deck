@@ -1797,28 +1797,46 @@
 
   // Tools Menu popover + Multi-PC Switcher (strict ES5)
   var toolsMenuOpen = false;
+  var toolsLastTouch = 0;
   function setToolsMenuOpen(open) {
     toolsMenuOpen = Boolean(open);
     if (elToolsMenu) {
       if (toolsMenuOpen && elBtnToolsMenu && elBtnToolsMenu.getBoundingClientRect) {
         var r = elBtnToolsMenu.getBoundingClientRect();
-        elToolsMenu.style.top = Math.round(r.bottom + 6) + 'px';
+        var topPos = Math.max(48, Math.round((r.bottom || 50) + 6));
+        elToolsMenu.style.top = topPos + 'px';
+        if (typeof window.innerWidth === 'number' && r.right) {
+          var rightPos = Math.max(8, Math.round(window.innerWidth - r.right));
+          elToolsMenu.style.right = rightPos + 'px';
+        }
       }
+      elToolsMenu.className = toolsMenuOpen ? 'tools-menu is-open' : 'tools-menu';
       elToolsMenu.style.display = toolsMenuOpen ? 'block' : 'none';
     }
     if (elBtnToolsMenu) {
       elBtnToolsMenu.className = toolsMenuOpen ? 'icon-btn is-active' : 'icon-btn';
+      elBtnToolsMenu.setAttribute('aria-expanded', toolsMenuOpen ? 'true' : 'false');
     }
   }
   if (elBtnToolsMenu && elToolsMenu) {
-    elBtnToolsMenu.addEventListener('click', function (e) {
+    function toggleToolsHandler(e) {
+      if (e && e.type === 'touchend') {
+        toolsLastTouch = Date.now();
+        if (e.preventDefault) e.preventDefault();
+      } else if (e && e.type === 'click' && Date.now() - toolsLastTouch < 450) {
+        if (e.stopPropagation) e.stopPropagation();
+        return;
+      }
       if (e && e.stopPropagation) e.stopPropagation();
-      if (e && e.preventDefault) e.preventDefault();
       setToolsMenuOpen(!toolsMenuOpen);
-    }, false);
+    }
+    elBtnToolsMenu.addEventListener('touchend', toggleToolsHandler, false);
+    elBtnToolsMenu.addEventListener('click', toggleToolsHandler, false);
     document.addEventListener('click', function (e) {
       if (!toolsMenuOpen) return;
-      if (e && (e.target === elBtnToolsMenu || elToolsMenu.contains(e.target))) return;
+      var t = e && e.target;
+      if (t === elBtnToolsMenu || (elBtnToolsMenu.contains && elBtnToolsMenu.contains(t))) return;
+      if (elToolsMenu.contains && elToolsMenu.contains(t)) return;
       setToolsMenuOpen(false);
     }, false);
     elToolsMenu.addEventListener('click', function (e) {
