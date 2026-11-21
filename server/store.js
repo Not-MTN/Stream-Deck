@@ -10,6 +10,47 @@ const ICONS_DIR = path.join(DATA_DIR, 'icons');
 const DECK_PATH = path.join(DATA_DIR, 'deck.json');
 
 const PAGE_TEMPLATES = {
+  spotify: {
+    name: 'Spotify Controls',
+    icon: 'spotify',
+    cols: 4,
+    rows: 3,
+    autoSwitchMatch: 'Spotify',
+    buttons: [
+      { id: 'tpl-sp-back', slot: 0, label: 'Home', icon: 'arrow_left', color: '#64748b', type: 'nav_page', config: { pageId: 'home' } },
+      { id: 'tpl-sp-open', slot: 1, label: 'Open Spotify', icon: 'spotify', color: '#1db954', type: 'spotify', config: { action: 'open' } },
+      { id: 'tpl-sp-play', slot: 2, label: 'Play / Pause', icon: 'play_pause', color: '#1db954', type: 'spotify', config: { action: 'play_pause' } },
+      { id: 'tpl-sp-like', slot: 3, label: 'Like Song', icon: 'heart', color: '#ec4899', type: 'spotify', config: { action: 'like' } },
+      { id: 'tpl-sp-prev', slot: 4, label: 'Previous', icon: 'skip_back', color: '#3b82f6', type: 'spotify', config: { action: 'prev' } },
+      { id: 'tpl-sp-next', slot: 5, label: 'Next', icon: 'skip_forward', color: '#3b82f6', type: 'spotify', config: { action: 'next' } },
+      { id: 'tpl-sp-shuf', slot: 6, label: 'Shuffle', icon: 'shuffle', color: '#10b981', type: 'spotify', config: { action: 'shuffle' } },
+      { id: 'tpl-sp-rep', slot: 7, label: 'Repeat', icon: 'repeat', color: '#14b8a6', type: 'spotify', config: { action: 'repeat' } },
+      { id: 'tpl-sp-vdn', slot: 8, label: 'Spotify Vol -', icon: 'volume_down', color: '#6366f1', type: 'spotify', config: { action: 'vol_down' } },
+      { id: 'tpl-sp-vup', slot: 9, label: 'Spotify Vol +', icon: 'volume_up', color: '#6366f1', type: 'spotify', config: { action: 'vol_up' } },
+      { id: 'tpl-sp-sbk', slot: 10, label: 'Seek -15s', icon: 'rotate_ccw', color: '#f59e0b', type: 'spotify', config: { action: 'seek_back' } },
+      { id: 'tpl-sp-sfwd', slot: 11, label: 'Seek +15s', icon: 'rotate_cw', color: '#f59e0b', type: 'spotify', config: { action: 'seek_fwd' } },
+    ],
+  },
+  quick_apps: {
+    name: 'Popular Apps (Spotify, Steam, Telegram, Discord)',
+    icon: 'grid',
+    cols: 4,
+    rows: 3,
+    buttons: [
+      { id: 'tpl-qa-back', slot: 0, label: 'Home', icon: 'arrow_left', color: '#64748b', type: 'nav_page', config: { pageId: 'home' } },
+      { id: 'tpl-qa-sp', slot: 1, label: 'Spotify', icon: 'spotify', color: '#1db954', type: 'spotify', config: { action: 'open' } },
+      { id: 'tpl-qa-dc', slot: 2, label: 'Discord', icon: 'discord', color: '#5865f2', type: 'launch', config: { target: 'discord', args: '' } },
+      { id: 'tpl-qa-tg', slot: 3, label: 'Telegram', icon: 'telegram', color: '#229ed9', type: 'launch', config: { target: 'telegram', args: '' } },
+      { id: 'tpl-qa-st', slot: 4, label: 'Steam', icon: 'steam', color: '#66c0f4', type: 'launch', config: { target: 'steam', args: '' } },
+      { id: 'tpl-qa-ch', slot: 5, label: 'Chrome', icon: 'chrome', color: '#f59e0b', type: 'launch', config: { target: 'chrome', args: '' } },
+      { id: 'tpl-qa-yt', slot: 6, label: 'YouTube', icon: 'youtube', color: '#ef4444', type: 'open_url', config: { url: 'https://www.youtube.com' } },
+      { id: 'tpl-qa-tw', slot: 7, label: 'Twitch', icon: 'twitch', color: '#9146ff', type: 'open_url', config: { url: 'https://www.twitch.tv' } },
+      { id: 'tpl-qa-vs', slot: 8, label: 'VS Code', icon: 'code', color: '#3b82f6', type: 'launch', config: { target: 'code', args: '' } },
+      { id: 'tpl-qa-obs', slot: 9, label: 'OBS Studio', icon: 'video', color: '#a855f7', type: 'launch', config: { target: 'obs64', args: '' } },
+      { id: 'tpl-qa-vlc', slot: 10, label: 'VLC Player', icon: 'film', color: '#f97316', type: 'launch', config: { target: 'vlc', args: '' } },
+      { id: 'tpl-qa-wt', slot: 11, label: 'Terminal', icon: 'terminal', color: '#10b981', type: 'launch', config: { target: 'wt.exe', args: '' } },
+    ],
+  },
   productivity: {
     name: 'Productivity',
     icon: 'briefcase',

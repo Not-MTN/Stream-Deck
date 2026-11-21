@@ -335,8 +335,38 @@ while ($true) {
                         if ($base -match 'discord') {
                             $disc = "$env:LOCALAPPDATA\Discord\Update.exe"
                             if (Test-Path $disc) { $resolved = $disc; if (-not $args) { $args = '--processStart Discord.exe' } }
-                        } elseif ($base -match 'spotify' -and (Test-Path "$env:APPDATA\Spotify\Spotify.exe")) {
-                            $resolved = "$env:APPDATA\Spotify\Spotify.exe"
+                        } elseif ($base -match 'telegram') {
+                            $tgPaths = @("$env:APPDATA\Telegram Desktop\Telegram.exe", "$env:LOCALAPPDATA\Telegram Desktop\Telegram.exe")
+                            $tgHit = $tgPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($tgHit) { $resolved = $tgHit }
+                            else {
+                                $lnk = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter "*Telegram*.lnk" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                                if ($lnk) { $resolved = $lnk.FullName } else { $resolved = 'tg://' }
+                            }
+                        } elseif ($base -match 'steam') {
+                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+                            $stPaths = @("$pf86\Steam\steam.exe", "$env:ProgramFiles\Steam\steam.exe")
+                            $stHit = $stPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($stHit) { $resolved = $stHit } else { $resolved = 'steam://open/main' }
+                        } elseif ($base -match 'spotify') {
+                            $spPaths = @("$env:APPDATA\Spotify\Spotify.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\Spotify.exe")
+                            $spHit = $spPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($spHit) { $resolved = $spHit } else { $resolved = 'spotify:' }
+                        } elseif ($base -match 'chrome') {
+                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+                            $chPaths = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe")
+                            $chHit = $chPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($chHit) { $resolved = $chHit }
+                        } elseif ($base -match 'obs') {
+                            $obsExe = "$env:ProgramFiles\obs-studio\bin\\64bit\obs64.exe"
+                            if (Test-Path $obsExe) { $resolved = $obsExe }
+                        } elseif ($base -match 'vlc') {
+                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+                            $vlcPaths = @("$env:ProgramFiles\VideoLAN\VLC\vlc.exe", "$pf86\VideoLAN\VLC\vlc.exe")
+                            $vlcHit = $vlcPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($vlcHit) { $resolved = $vlcHit }
+                        } elseif ($base -match 'whatsapp') {
+                            $resolved = 'whatsapp://'
                         } elseif ($base -match '^(code|vscode)$' -and (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) {
                             $resolved = "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe"
                         } else {
@@ -351,6 +381,71 @@ while ($true) {
                     Start-Process -FilePath $resolved
                 }
                 $res.message = "Launched $target"
+            }
+            'spotify_control' {
+                $act = [string]$req.action
+                $spProc = Get-Process -Name 'Spotify' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+                if ($act -eq 'open') {
+                    if ($spProc) {
+                        [DeckWin32]::ShowWindow($spProc.MainWindowHandle, 9) | Out-Null
+                        [DeckWin32]::SetForegroundWindow($spProc.MainWindowHandle) | Out-Null
+                        $res.message = 'Focused Spotify'
+                    } else {
+                        $spExe = @("$env:APPDATA\Spotify\Spotify.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\Spotify.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                        if ($spExe) { Start-Process -FilePath $spExe } else { Start-Process 'spotify:' }
+                        $res.message = 'Launched Spotify'
+                    }
+                } elseif ($act -in @('play_pause','next','prev','mute','vol_up','vol_down')) {
+                    $appCmdMap = @{
+                        'play_pause' = 0xE0000
+                        'next'       = 0xB0000
+                        'prev'       = 0xC0000
+                        'mute'       = 0x80000
+                        'vol_down'   = 0x90000
+                        'vol_up'     = 0xA0000
+                    }
+                    if ($spProc -and $act -in @('play_pause','next','prev')) {
+                        [DeckWin32]::SendMessage($spProc.MainWindowHandle, 0x0319, [IntPtr]::Zero, [IntPtr]$appCmdMap[$act]) | Out-Null
+                    } else {
+                        if ($spProc -and $act -in @('vol_up','vol_down')) {
+                            [DeckWin32]::ShowWindow($spProc.MainWindowHandle, 9) | Out-Null
+                            [DeckWin32]::SetForegroundWindow($spProc.MainWindowHandle) | Out-Null
+                            Start-Sleep -Milliseconds 60
+                            if ($act -eq 'vol_up') { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x26)) }
+                            else { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x28)) }
+                        } else {
+                            $vkMap = @{ 'play_pause'=0xB3; 'next'=0xB0; 'prev'=0xB1; 'mute'=0xAD; 'vol_up'=0xAF; 'vol_down'=0xAE }
+                            [DeckWin32]::TapKey([byte]$vkMap[$act])
+                        }
+                    }
+                    $res.message = "Spotify: $act"
+                } else {
+                    if (-not $spProc) {
+                        $spExe = @("$env:APPDATA\Spotify\Spotify.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\Spotify.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                        if ($spExe) { Start-Process -FilePath $spExe } else { Start-Process 'spotify:' }
+                        Start-Sleep -Milliseconds 900
+                        $spProc = Get-Process -Name 'Spotify' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+                    }
+                    if ($spProc) {
+                        $prevHwnd = [DeckWin32]::GetForegroundWindow()
+                        [DeckWin32]::ShowWindow($spProc.MainWindowHandle, 9) | Out-Null
+                        [DeckWin32]::SetForegroundWindow($spProc.MainWindowHandle) | Out-Null
+                        Start-Sleep -Milliseconds 70
+                        switch ($act) {
+                            'like'      { [DeckWin32]::SendCombo([byte[]]@(0x12, 0x10, 0x42)) }
+                            'shuffle'   { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x53)) }
+                            'repeat'    { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x52)) }
+                            'seek_fwd'  { [DeckWin32]::SendCombo([byte[]]@(0x10, 0x27)) }
+                            'seek_back' { [DeckWin32]::SendCombo([byte[]]@(0x10, 0x25)) }
+                            'search'    { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x4C)) }
+                        }
+                        if ($act -ne 'search' -and $prevHwnd -ne [IntPtr]::Zero -and $prevHwnd -ne $spProc.MainWindowHandle) {
+                            Start-Sleep -Milliseconds 40
+                            [DeckWin32]::SetForegroundWindow($prevHwnd) | Out-Null
+                        }
+                    }
+                    $res.message = "Spotify: $act"
+                }
             }
             'active_window' {
                 $res.title = [DeckWin32]::ActiveWindowTitle()
@@ -620,6 +715,13 @@ class OSBridge {
     return this._sendWorker({ op: 'launch', target, args });
   }
 
+  async spotifyControl(action = 'play_pause') {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, message: `Simulated Spotify: ${action}` };
+    }
+    return this._sendWorker({ op: 'spotify_control', action: String(action || 'play_pause') });
+  }
+
   async getActiveWindowTitle() {
     if (!this.isWindows) {
       return { ok: true, simulated: true, title: this._simState.activeWindow };
@@ -640,9 +742,11 @@ class OSBridge {
           { name: 'Google Chrome', target: 'chrome' },
           { name: 'Microsoft Edge', target: 'msedge' },
           { name: 'Discord', target: 'discord' },
+          { name: 'Telegram', target: 'telegram' },
           { name: 'Spotify', target: 'spotify' },
+          { name: 'Steam', target: 'steam' },
           { name: 'OBS Studio', target: 'obs64' },
-          { name: 'Steam', target: 'steam://open/main' },
+          { name: 'VLC Media Player', target: 'vlc' },
         ],
       };
     }

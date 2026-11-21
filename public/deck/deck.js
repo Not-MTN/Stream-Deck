@@ -166,7 +166,10 @@
     for (var i = 0; i < pages.length; i++) {
       var p = pages[i];
       var activeCls = p.id === state.currentPageId ? ' is-active' : '';
-      html += '<button class="page-tab' + activeCls + '" type="button" data-page-id="' + escapeHtml(p.id) + '">' + escapeHtml(p.name) + '</button>';
+      var tabIcon = window.DeckIcons && p.icon
+        ? '<span class="tab-icon">' + window.DeckIcons.getSvg(p.icon, 14) + '</span>'
+        : '';
+      html += '<button class="page-tab' + activeCls + '" type="button" data-page-id="' + escapeHtml(p.id) + '">' + tabIcon + '<span>' + escapeHtml(p.name) + '</span></button>';
     }
     elPageTabs.innerHTML = html;
 
@@ -177,6 +180,19 @@
         switchPage(pid);
       };
     }
+  }
+
+  function hexToRgba(hex, alpha) {
+    var clean = String(hex || '').replace('#', '');
+    if (clean.length === 3) {
+      clean = clean.charAt(0) + clean.charAt(0) + clean.charAt(1) + clean.charAt(1) + clean.charAt(2) + clean.charAt(2);
+    }
+    if (clean.length !== 6) return 'rgba(59, 130, 246, ' + alpha + ')';
+    var r = parseInt(clean.slice(0, 2), 16);
+    var g = parseInt(clean.slice(2, 4), 16);
+    var b = parseInt(clean.slice(4, 6), 16);
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return 'rgba(59, 130, 246, ' + alpha + ')';
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
   }
 
   function escapeHtml(str) {
@@ -289,12 +305,14 @@
         html += '<div class="deck-slot">';
         if (btn) {
           var v = getButtonVisual(btn);
+          var borderCol = hexToRgba(v.color, 0.36);
+          var pillBg = hexToRgba(v.color, 0.14);
           var iconHtml = btn.image
-            ? '<img class="tile-img" src="' + escapeHtml(btn.image) + '" alt="">'
-            : '<div class="tile-icon" style="color:' + escapeHtml(v.color) + ';">' + (window.DeckIcons ? window.DeckIcons.getSvg(v.icon, 28) : '') + '</div>';
+            ? '<div class="tile-icon-pill" style="background-color:' + pillBg + ';"><img class="tile-img" src="' + escapeHtml(btn.image) + '" alt=""></div>'
+            : '<div class="tile-icon-pill" style="background-color:' + pillBg + ';color:' + escapeHtml(v.color) + ';"><div class="tile-icon">' + (window.DeckIcons ? window.DeckIcons.getSvg(v.icon, 26) : '') + '</div></div>';
           var hasHold = Boolean(btn.holdAction && btn.holdAction.type);
           html +=
-            '<button class="deck-tile" type="button" data-btn-id="' + escapeHtml(btn.id) + '" style="border-color:' + escapeHtml(v.color) + '44;">' +
+            '<button class="deck-tile" type="button" data-btn-id="' + escapeHtml(btn.id) + '" style="border-color:' + borderCol + ';">' +
             '<span class="tile-accent" style="background-color:' + escapeHtml(v.color) + ';"></span>' +
             (v.badge ? '<span class="tile-badge ' + v.badgeClass + '">' + escapeHtml(v.badge) + '</span>' : '') +
             (hasHold ? '<span class="tile-hold-dot" title="Hold for secondary action"></span>' : '') +

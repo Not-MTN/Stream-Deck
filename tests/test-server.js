@@ -137,17 +137,27 @@ async function runTests() {
 
     const deckRes = await requestJson(baseUrl, 'GET', '/api/deck');
     assert.strictEqual(deckRes.status, 200);
-    assert.ok(deckRes.body.pages.length >= 4);
+    assert.ok(deckRes.body.pages.length >= 5);
+    assert.ok(deckRes.body.pages.some((p) => p.id === 'spotify'), 'Should include Spotify page');
+    assert.ok(deckRes.body.pages.some((p) => p.id === 'apps' && p.buttons.some((b) => b.label === 'Telegram') && p.buttons.some((b) => b.label === 'Steam') && p.buttons.some((b) => b.label === 'Discord')), 'Quick Apps should include Telegram, Steam, Discord');
 
     const tpls = await requestJson(baseUrl, 'GET', '/api/templates');
     assert.strictEqual(tpls.status, 200);
-    assert.ok(tpls.body.templates.length >= 3);
+    assert.ok(tpls.body.templates.length >= 5);
     console.log('  [PASS] Core REST endpoints');
 
-    // Action triggers (button + toggle + multi-action + volume)
-    const trigCopy = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-copy' });
-    assert.strictEqual(trigCopy.status, 200);
-    assert.strictEqual(trigCopy.body.ok, true);
+    // Action triggers (button + toggle + multi-action + volume + spotify + popular apps)
+    const trigUndo = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-undo' });
+    assert.strictEqual(trigUndo.status, 200);
+    assert.strictEqual(trigUndo.body.ok, true);
+
+    const trigSpotify = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-sp-like' });
+    assert.strictEqual(trigSpotify.status, 200);
+    assert.strictEqual(trigSpotify.body.ok, true);
+
+    const trigTelegram = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-app-telegram' });
+    assert.strictEqual(trigTelegram.status, 200);
+    assert.strictEqual(trigTelegram.body.ok, true);
 
     const trigToggle1 = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-call-mute' });
     assert.strictEqual(trigToggle1.body.active, true);

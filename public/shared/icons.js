@@ -55,7 +55,17 @@
     x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
     gamepad: '<line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="4"/>',
     briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
-    sparkles: '<path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2L12 3z"/>'
+    sparkles: '<path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2L12 3z"/>',
+    spotify: '<circle cx="12" cy="12" r="10"/><path d="M7 9.5c3.5-1 7.2-.7 10 .8"/><path d="M7.8 13c2.8-.8 5.9-.5 8.2.7"/><path d="M8.6 16.2c2.1-.6 4.4-.4 6.2.5"/>',
+    steam: '<circle cx="12" cy="12" r="10"/><circle cx="14.5" cy="9.5" r="2.5"/><circle cx="9" cy="15" r="2"/><line x1="10.8" y1="13.8" x2="13" y2="11.2"/><line x1="2.5" y1="12.5" x2="7.2" y2="14.2"/>',
+    telegram: '<path d="M22 3L2 11l7 2.5L18 7l-6.5 8.2L17 21l5-18z"/>',
+    discord: '<path d="M9 11.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm6 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/><path d="M7.5 6.5c3-.8 6-.8 9 0l2.2 1.8c1 3 1 6.2 0 9.2l-3.2 1.2-1.2-1.8c-1.5.4-3.1.4-4.6 0l-1.2 1.8-3.2-1.2c-1-3-1-6.2 0-9.2l2.2-1.8z"/>',
+    chrome: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="8" x2="21.17" y2="8"/><line x1="8.54" y1="14" x2="3.95" y2="6.06"/><line x1="15.46" y1="14" x2="10.88" y2="21.94"/>',
+    twitch: '<path d="M21 2H3v16h5v4l4-4h5l4-4V2zm-10 9V7m5 4V7"/>',
+    music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    heart: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>',
+    shuffle: '<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/>',
+    repeat: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>'
   };
 
   function getIconSvg(name, size) {

@@ -134,6 +134,9 @@ class ActionExecutor {
       case 'launch':
         return this.bridge.launchApp(config.target, config.args || '');
 
+      case 'spotify':
+        return this.bridge.spotifyControl(config.action || 'play_pause');
+
       case 'open_url':
         return this.bridge.openUrl(config.url);
 

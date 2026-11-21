@@ -329,17 +329,73 @@
         $('cfg-vol-lbl').textContent = `${cfg.volume}%`;
         scheduleSave();
       };
-    } else if (btn.type === 'launch') {
+    } else if (btn.type === 'spotify') {
       area.innerHTML = `
+        <label class="field-label">Spotify Action</label>
+        <select id="cfg-spotify" class="input">
+          <option value="open">Open / Focus Spotify</option>
+          <option value="play_pause">Play / Pause</option>
+          <option value="next">Next Track</option>
+          <option value="prev">Previous Track</option>
+          <option value="like">Like / Save Current Song</option>
+          <option value="shuffle">Toggle Shuffle</option>
+          <option value="repeat">Toggle Repeat</option>
+          <option value="vol_up">Spotify Volume +</option>
+          <option value="vol_down">Spotify Volume -</option>
+          <option value="mute">Mute / Unmute</option>
+          <option value="seek_fwd">Seek +15s</option>
+          <option value="seek_back">Seek -15s</option>
+          <option value="search">Search in Spotify (Ctrl+L)</option>
+        </select>
+      `;
+      $('cfg-spotify').value = cfg.action || 'play_pause';
+      bindInput('cfg-spotify', 'action');
+    } else if (btn.type === 'launch') {
+      const quickApps = [
+        { label: 'Spotify', icon: 'spotify', color: '#1db954', target: 'spotify' },
+        { label: 'Discord', icon: 'discord', color: '#5865f2', target: 'discord' },
+        { label: 'Telegram', icon: 'telegram', color: '#229ed9', target: 'telegram' },
+        { label: 'Steam', icon: 'steam', color: '#66c0f4', target: 'steam' },
+        { label: 'Chrome', icon: 'chrome', color: '#f59e0b', target: 'chrome' },
+        { label: 'VS Code', icon: 'code', color: '#3b82f6', target: 'code' },
+        { label: 'OBS Studio', icon: 'video', color: '#a855f7', target: 'obs64' },
+        { label: 'VLC', icon: 'film', color: '#f97316', target: 'vlc' },
+      ];
+      area.innerHTML = `
+        <label class="field-label">1-Click Popular Apps</label>
+        <div class="row-gap" style="flex-wrap:wrap;margin-bottom:8px;">
+          ${quickApps
+            .map(
+              (qa, i) =>
+                `<button type="button" class="btn-mini quick-app-btn" data-qa-idx="${i}">${escapeHtml(qa.label)}</button>`
+            )
+            .join('')}
+        </div>
         <label class="field-label">Application Path, Command, or URI</label>
         <div class="row-gap">
-          <input id="cfg-target" class="input" type="text" value="${escapeHtml(cfg.target || '')}" placeholder="discord, spotify, calc.exe, or C:\\...\\app.exe">
+          <input id="cfg-target" class="input" type="text" value="${escapeHtml(cfg.target || '')}" placeholder="discord, telegram, steam, spotify, calc.exe">
           <button id="btn-pick-app" class="btn-mini" type="button">Pick App</button>
         </div>
         <select id="cfg-app-picker" class="input" style="display:none;margin-top:6px;"></select>
         <label class="field-label" style="margin-top:8px;">Arguments (Optional)</label>
         <input id="cfg-args" class="input" type="text" value="${escapeHtml(cfg.args || '')}" placeholder="--new-window">
       `;
+      area.querySelectorAll('.quick-app-btn').forEach((el) => {
+        el.onclick = () => {
+          const qa = quickApps[parseInt(el.getAttribute('data-qa-idx'), 10)];
+          cfg.target = qa.target;
+          cfg.args = '';
+          btn.label = qa.label;
+          btn.icon = qa.icon;
+          btn.color = qa.color;
+          $('cfg-target').value = qa.target;
+          $('inp-label').value = qa.label;
+          $('inp-color').value = qa.color;
+          scheduleSave();
+          renderInspector();
+          renderGrid();
+        };
+      });
       bindInput('cfg-target', 'target');
       bindInput('cfg-args', 'args');
       $('btn-pick-app').onclick = async () => {
@@ -752,6 +808,10 @@
         area.innerHTML = `<label class="field-label">Hold Media Action</label><select id="hcfg-med" class="input"><option value="play_pause">Play / Pause</option><option value="next">Next Track</option><option value="prev">Previous Track</option><option value="stop">Stop</option><option value="mute">Mute Toggle</option></select>`;
         $('hcfg-med').value = cfg.action || 'next';
         $('hcfg-med').onchange = () => { cfg.action = $('hcfg-med').value; scheduleSave(); };
+      } else if (h.type === 'spotify') {
+        area.innerHTML = `<label class="field-label">Hold Spotify Action</label><select id="hcfg-sp" class="input"><option value="open">Open / Focus Spotify</option><option value="like">Like Current Song</option><option value="play_pause">Play / Pause</option><option value="next">Next Track</option><option value="prev">Previous Track</option><option value="shuffle">Toggle Shuffle</option><option value="repeat">Toggle Repeat</option></select>`;
+        $('hcfg-sp').value = cfg.action || 'open';
+        $('hcfg-sp').onchange = () => { cfg.action = $('hcfg-sp').value; scheduleSave(); };
       } else if (h.type === 'launch') {
         area.innerHTML = `<label class="field-label">Hold Launch Target</label><input id="hcfg-tgt" class="input" type="text" value="${escapeHtml(cfg.target || '')}" placeholder="spotify or calc.exe">`;
         $('hcfg-tgt').oninput = () => { cfg.target = $('hcfg-tgt').value; scheduleSave(); };
