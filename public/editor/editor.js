@@ -1279,6 +1279,19 @@
     }
   }
 
+  function renderLivePreview(btn) {
+    const pv = $('btn-live-preview');
+    if (!pv || !btn) return;
+    const col = btn.color || '#3b82f6';
+    pv.style.borderColor = col;
+    pv.innerHTML =
+      `<span class="ed-accent" style="background:${escapeHtml(col)};"></span>` +
+      (btn.image
+        ? `<img src="${escapeHtml(btn.image)}" alt="" style="width:36px;height:36px;border-radius:9px;object-fit:cover;">`
+        : `<div style="width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:${escapeHtml(col)}22;color:${escapeHtml(col)};">${window.DeckIcons.getSvg(btn.icon, 22)}</div>`) +
+      `<div style="font-size:11px;font-weight:700;color:#f8fafc;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(btn.label || 'Button')}</div>`;
+  }
+
   function renderInspector() {
     const btn = getSelectedButton();
     if (!btn) {
@@ -1288,6 +1301,7 @@
     }
     $('inspector-empty').style.display = 'none';
     $('inspector-form').style.display = 'block';
+    renderLivePreview(btn);
 
     $('inp-label').value = btn.label;
     $('inp-color').value = btn.color;
@@ -1388,10 +1402,12 @@
       $('inp-color').value = color;
       scheduleSave();
       renderGrid();
+      renderLivePreview(btn);
       renderSwatches(color, (c2) => {
         btn.color = c2;
         scheduleSave();
         renderGrid();
+        renderLivePreview(btn);
       });
     });
 
@@ -1429,12 +1445,14 @@
       btn.label = $('inp-label').value;
       scheduleSave();
       renderGrid();
+      renderLivePreview(btn);
     };
 
     $('inp-color').oninput = () => {
       btn.color = $('inp-color').value;
       scheduleSave();
       renderGrid();
+      renderLivePreview(btn);
     };
 
     $('inp-type').onchange = () => {
@@ -1557,6 +1575,15 @@
         }
       };
     });
+
+    const banner = $('connect-banner');
+    if (banner) {
+      if (decks.length > 0 || appState.bannerDismissed) {
+        banner.style.display = 'none';
+      } else {
+        banner.style.display = 'flex';
+      }
+    }
   }
 
   function renderLogs() {
@@ -2336,6 +2363,34 @@
     } catch {}
   }
 
+  if ($('btn-more-menu') && $('more-menu')) {
+    $('btn-more-menu').onclick = (e) => {
+      e.stopPropagation();
+      const m = $('more-menu');
+      m.style.display = m.style.display === 'none' ? 'flex' : 'none';
+    };
+    document.addEventListener('click', (e) => {
+      const m = $('more-menu');
+      if (m && m.style.display !== 'none' && !m.contains(e.target) && e.target !== $('btn-more-menu')) {
+        m.style.display = 'none';
+      }
+    });
+    $('more-menu').querySelectorAll('.more-item').forEach((item) => {
+      item.addEventListener('click', () => {
+        $('more-menu').style.display = 'none';
+      });
+    });
+  }
+  if ($('banner-pair')) $('banner-pair').onclick = () => $('btn-pair').click();
+  if ($('banner-usb')) $('banner-usb').onclick = () => $('btn-tablet-remote').click();
+  if ($('banner-dismiss')) {
+    $('banner-dismiss').onclick = () => {
+      appState.bannerDismissed = true;
+      if ($('connect-banner')) $('connect-banner').style.display = 'none';
+    };
+  }
+
+  let copiedButton = null;
   document.addEventListener('keydown', (e) => {
     const tag = (e.target && e.target.tagName) || '';
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
@@ -2345,6 +2400,22 @@
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && getSelectedButton()) {
       e.preventDefault();
       $('btn-dup-btn').click();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && getSelectedButton()) {
+      copiedButton = JSON.parse(JSON.stringify(getSelectedButton()));
+      showToast(`Copied "${copiedButton.label}" — select any slot and press Ctrl+V`);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && copiedButton && appState.selectedSlot !== null) {
+      e.preventDefault();
+      const surface = getActiveSurface();
+      if (!surface) return;
+      const clone = JSON.parse(JSON.stringify(copiedButton));
+      clone.id = `btn-${Date.now().toString(36)}-${appState.selectedSlot}`;
+      clone.slot = appState.selectedSlot;
+      surface.buttons = surface.buttons.filter((b) => b.slot !== appState.selectedSlot);
+      surface.buttons.push(clone);
+      scheduleSave();
+      renderGrid();
+      renderInspector();
+      showToast(`Pasted "${clone.label}"`);
     }
   });
 

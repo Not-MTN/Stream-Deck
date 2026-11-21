@@ -21,16 +21,23 @@
 
       <div class="topbar-actions">
         <button class="btn wifi-pill" id="btn-wifi-status" type="button" title="Wi-Fi Quick-Connect &amp; Firewall">Checking Wi-Fi...</button>
-        <button class="btn btn-primary" id="btn-tablet-remote" type="button">Launch on Tablet (USB/Wi-Fi)</button>
-        <button class="btn" id="btn-open-builder" type="button" style="background:#059669;border-color:#10b981;color:#fff;">+ Add Button &amp; Guide</button>
+        <button class="btn btn-primary" id="btn-pair" type="button">Connect Tablet (QR)</button>
+        <button class="btn btn-emerald" id="btn-open-builder" type="button">+ Add Button</button>
         <button class="btn" id="btn-packs" type="button">Packs</button>
-        <button class="btn" id="btn-schedules" type="button">Schedules</button>
-        <button class="btn" id="btn-pair" type="button">QR Pair</button>
-        <button class="btn" id="btn-settings" type="button">Deck & OBS Settings</button>
-        <a class="btn" href="/" target="_blank">Open Tablet View ↗</a>
-        <button class="btn" id="btn-export" type="button">Export</button>
-        <label class="btn" for="import-file">Import<input id="import-file" type="file" accept=".json" hidden></label>
-        <button class="btn btn-danger-ghost" id="btn-reset" type="button">Reset</button>
+        <button class="btn" id="btn-settings" type="button">Settings</button>
+        <div class="more-wrap">
+          <button class="btn" id="btn-more-menu" type="button">More ▾</button>
+          <div id="more-menu" class="more-menu" style="display:none;">
+            <button class="more-item" id="btn-tablet-remote" type="button">USB / Wi-Fi ADB Manager</button>
+            <button class="more-item" id="btn-schedules" type="button">Scheduled Routines</button>
+            <a class="more-item" href="/" target="_blank">Open Web Deck Preview ↗</a>
+            <div class="more-sep"></div>
+            <button class="more-item" id="btn-export" type="button">Export Full Backup (.json)</button>
+            <label class="more-item" for="import-file">Import Backup (.json)<input id="import-file" type="file" accept=".json" hidden></label>
+            <div class="more-sep"></div>
+            <button class="more-item is-danger" id="btn-reset" type="button">Reset Deck to Defaults</button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -90,7 +97,20 @@
           </div>
         </div>
 
-        <div class="canvas-hint">Tip: Click any tile to edit · Drag tiles to swap · Drop MP3/WAV audio, PNG/JPG icons, or website URLs onto any slot</div>
+        <div id="connect-banner" class="connect-banner">
+          <div>
+            <strong>Ready to pair your phone or tablet?</strong>
+            <span class="muted">Scan a QR code over Wi-Fi or plug in via USB cable — takes 10 seconds.</span>
+          </div>
+          <div class="row-gap">
+            <button class="btn-mini btn-primary" id="banner-pair" type="button">Wi-Fi QR Code</button>
+            <button class="btn-mini" id="banner-usb" type="button">USB Cable Setup</button>
+            <a class="btn-mini" href="/" target="_blank">Preview Deck ↗</a>
+            <button class="btn-mini" id="banner-dismiss" type="button" title="Hide">✕</button>
+          </div>
+        </div>
+
+        <div class="canvas-hint">Tip: Click any tile to edit · Drag tiles to swap · Drop MP3/WAV audio, PNG/JPG icons, or website URLs onto any slot · Copy/Paste with Ctrl+C / Ctrl+V</div>
         <div id="editor-grid" class="editor-grid"></div>
 
         <!-- Live Execution Log -->
@@ -117,6 +137,10 @@
               <button class="btn-mini" id="btn-dup-btn" type="button">Clone</button>
               <button class="btn-mini btn-danger-ghost" id="btn-del-btn" type="button">Delete</button>
             </div>
+          </div>
+
+          <div class="preview-stage">
+            <div id="btn-live-preview" class="preview-tile"></div>
           </div>
 
           <div class="field">

@@ -159,6 +159,43 @@ body.theme-slate .top-bar {
   color: #fecaca;
 }
 
+.tools-wrap {
+  position: relative;
+}
+
+.tools-menu {
+  position: absolute;
+  top: 38px;
+  right: 0;
+  min-width: 195px;
+  background-color: #0e131d;
+  border: 1px solid #2b3852;
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8);
+  z-index: 95;
+}
+
+.tools-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: #e2e8f0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.tools-item.is-active {
+  background-color: #7f1d1d;
+  color: #fecaca;
+}
+
 /* Page Tabs */
 .page-tabs {
   display: -webkit-box;

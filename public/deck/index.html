@@ -29,13 +29,19 @@
       </div>
 
       <div class="top-right">
-        <button id="btn-switch-pc" class="icon-btn" type="button" style="display:none;" title="Switch PC">PCs</button>
-        <button id="btn-swipe-lock" class="icon-btn" type="button" title="Lock Page Swipe">Swipe</button>
-        <button id="btn-chat" class="icon-btn" type="button" title="Stream Chat">Chat</button>
-        <button id="btn-remote" class="icon-btn" type="button" title="Mouse, Keyboard & Clipboard">Pad</button>
-        <button id="btn-dim" class="icon-btn" type="button" title="OLED Dimmer">Dim</button>
-        <button id="btn-fs" class="icon-btn" type="button" title="Fullscreen">Full</button>
-        <a id="link-editor" class="icon-btn" href="/editor" title="Open PC Editor">Edit</a>
+        <button id="btn-remote" class="icon-btn" type="button" title="Mouse, Keyboard &amp; Clipboard">Pad</button>
+        <button id="btn-dim" class="icon-btn" type="button" title="Desk Clock &amp; OLED Dimmer">Clock</button>
+        <div class="tools-wrap">
+          <button id="btn-tools-menu" class="icon-btn" type="button" title="More Tools">Tools ▾</button>
+          <div id="tools-menu" class="tools-menu" style="display:none;">
+            <button id="btn-tools-audio" class="tools-item" type="button">Switch PC Audio Output</button>
+            <button id="btn-swipe-lock" class="tools-item" type="button">Swipe: Unlocked</button>
+            <button id="btn-chat" class="tools-item" type="button">Live Stream Chat</button>
+            <button id="btn-fs" class="tools-item" type="button">Fullscreen Mode</button>
+            <button id="btn-switch-pc" class="tools-item" type="button" style="display:none;">Switch / Pair PC</button>
+            <a id="link-editor" class="tools-item" href="/editor">Open PC Studio Editor ↗</a>
+          </div>
+        </div>
       </div>
     </header>
 

@@ -55,6 +55,9 @@
   var elBtnDim = document.getElementById('btn-dim');
   var elBtnFs = document.getElementById('btn-fs');
   var elBtnSwitchPc = document.getElementById('btn-switch-pc');
+  var elBtnToolsMenu = document.getElementById('btn-tools-menu');
+  var elToolsMenu = document.getElementById('tools-menu');
+  var elBtnToolsAudio = document.getElementById('btn-tools-audio');
   var elDictateOverlay = document.getElementById('dictate-overlay');
   var elDictateClose = document.getElementById('dictate-close');
   var elDictateStatus = document.getElementById('dictate-status');
@@ -283,8 +286,8 @@
 
   function updateSwipeLockBtn() {
     if (!elBtnSwipeLock) return;
-    elBtnSwipeLock.className = state.swipeLocked ? 'icon-btn is-active' : 'icon-btn';
-    elBtnSwipeLock.textContent = state.swipeLocked ? 'Locked' : 'Swipe';
+    elBtnSwipeLock.className = state.swipeLocked ? 'tools-item is-active' : 'tools-item';
+    elBtnSwipeLock.textContent = state.swipeLocked ? 'Swipe: Locked' : 'Swipe: Unlocked';
   }
 
   function formatTimeMMSS(totalSec) {
@@ -1792,11 +1795,35 @@
     }
   }, false);
 
-  // Multi-PC Switcher button (visible inside Android app)
+  // Tools Menu popover + Multi-PC Switcher (strict ES5)
+  if (elBtnToolsMenu && elToolsMenu) {
+    elBtnToolsMenu.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      elToolsMenu.style.display = elToolsMenu.style.display === 'none' ? 'block' : 'none';
+    };
+    document.addEventListener('click', function (e) {
+      if (elToolsMenu.style.display !== 'none' && e.target !== elBtnToolsMenu && !elToolsMenu.contains(e.target)) {
+        elToolsMenu.style.display = 'none';
+      }
+    }, false);
+    elToolsMenu.onclick = function (e) {
+      var t = e && e.target;
+      if (t && t.className && String(t.className).indexOf('tools-item') !== -1) {
+        elToolsMenu.style.display = 'none';
+      }
+    };
+  }
+  if (elBtnToolsAudio) {
+    elBtnToolsAudio.onclick = function () { openAudioPicker(); };
+  }
   if (elBtnSwitchPc && window.AndroidBridge && window.AndroidBridge.openSetupScreen) {
-    elBtnSwitchPc.style.display = 'inline-block';
+    elBtnSwitchPc.style.display = 'block';
     elBtnSwitchPc.onclick = function () {
       window.AndroidBridge.openSetupScreen();
+    };
+    elConnLabel.style.cursor = 'pointer';
+    elConnLabel.onclick = function () {
+      if (!state.wsConnected) window.AndroidBridge.openSetupScreen();
     };
   }
 

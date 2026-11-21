@@ -550,25 +550,27 @@ public class MainActivity extends Activity {
         String safeSaved = saved.replace("\"", "&quot;");
         String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
                 "<style>body{background:#000;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:12px;}" +
-                ".box{width:400px;max-width:100%;padding:20px;border:1px solid #1e293b;border-radius:18px;background:linear-gradient(180deg,#0e1420,#080b10);}" +
-                "h2{margin:0 0 6px 0;font-size:19px;}p{font-size:13px;color:#94a3b8;margin:4px 0 8px;}" +
-                ".ip{font-size:12px;color:#60a5fa;margin-bottom:10px;line-height:1.4;}" +
-                "input{width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:1px solid #334155;background:#020408;color:#fff;font-size:14px;margin:6px 0;}" +
-                "button{width:100%;padding:11px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;margin-top:6px;}" +
-                ".sec{background:#1e293b;}.grn{background:#059669;}.pcs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}" +
-                ".pc{width:auto;padding:7px 11px;background:#0f2942;border:1px solid #3b82f6;font-size:12px;margin-top:0;border-radius:8px;}" +
-                ".found{margin:8px 0;font-size:12px;color:#34d399;}" +
+                ".box{width:410px;max-width:100%;padding:20px;border:1px solid #1e293b;border-radius:20px;background:linear-gradient(180deg,#0f1623,#070a0f);}" +
+                "h2{margin:0 0 4px 0;font-size:20px;}p{font-size:13px;color:#94a3b8;margin:4px 0 10px;}" +
+                ".ip{font-size:12px;color:#60a5fa;margin-bottom:10px;line-height:1.4;background:#0a1220;border:1px solid #1e293b;padding:8px 10px;border-radius:10px;}" +
+                ".sec-card{background:#090d16;border:1px solid #1e293b;border-radius:12px;padding:10px;margin-top:8px;}" +
+                ".lbl{font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:6px;letter-spacing:0.5px;}" +
+                "input{width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:1px solid #334155;background:#020408;color:#fff;font-size:14px;margin:4px 0;}" +
+                "button{width:100%;padding:12px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;margin-top:6px;}" +
+                ".sec{background:#1e293b;}.grn{background:#059669;}.pur{background:#7c3aed;}.pcs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;}" +
+                ".pc{width:auto;padding:8px 12px;background:#0f2942;border:1px solid #3b82f6;font-size:12px;margin-top:0;border-radius:8px;}" +
                 ".err{color:#f87171;font-size:12px;margin-top:8px;}</style></head><body>" +
-                "<div class='box'><h2>Connect Stream Deck</h2>" +
-                "<p>Tap a discovered PC below, type your PC's IP (e.g. <b>192.168.1.8</b> or just <b>8</b>), or connect via USB:</p>" +
+                "<div class='box'><h2>Connect to Your PC</h2>" +
+                "<p>Make sure your device and Windows PC are on the same Wi-Fi, or plug in via USB.</p>" +
                 "<div class='ip'>" + myIpHint + "</div>" +
                 "<div id='found-pcs' class='pcs'></div>" +
                 (savedHtml.length() > 0 ? "<div class='pcs'>" + savedHtml.toString() + "</div>" : "") +
+                "<button class='pur' onclick=\"AndroidBridge.startQrScan()\">1. Scan QR Code from PC Studio</button>" +
+                "<button class='grn' id='scanBtn' onclick=\"this.textContent='Searching Wi-Fi...';AndroidBridge.scanSubnet()\">2. Auto-Find PC on Wi-Fi</button>" +
+                "<div class='sec-card'><div class='lbl'>3. Or Enter PC IP / Last Number</div>" +
                 "<input id='u' type='text' value=\"" + safeSaved + "\" placeholder='192.168.1.8 or just last number (e.g. 8)'>" +
-                "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect to PC</button>" +
-                "<button style='background:#7c3aed;' onclick=\"AndroidBridge.startQrScan()\">Scan QR Code (Camera)</button>" +
-                "<button class='grn' id='scanBtn' onclick=\"this.textContent='Scanning Wi-Fi...';AndroidBridge.scanSubnet()\">Scan Wi-Fi Network for PC</button>" +
-                "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Retry USB / Auto-Discover</button>" +
+                "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect</button></div>" +
+                "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Retry USB Cable Connection</button>" +
                 "<div class='err'>" + safeErr + "</div></div></body></html>";
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
         autoPopulateFoundPcs();
