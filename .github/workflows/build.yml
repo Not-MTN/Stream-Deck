@@ -60,7 +60,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/StreamDeck | Out-Null
-          Copy-Item -Recurse server, public, config, windows-app, package.json, start-windows.bat, open-firewall.bat, setup-adb-windows.ps1, build-android-apk.bat, download-apk.bat, README.md, REPORT.md dist/StreamDeck/
+          Copy-Item -Recurse server, public, config, windows-app, package.json, SETUP-AND-START.bat, start-windows.bat, open-firewall.bat, setup-adb-windows.ps1, build-android-apk.bat, download-apk.bat, README.md, REPORT.md dist/StreamDeck/
           Compress-Archive -Path dist/StreamDeck/* -DestinationPath StreamDeck-Windows.zip -Force
       - uses: actions/upload-artifact@v4
         with:
@@ -77,17 +77,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release-artifacts
-      - name: Publish GitHub Release
+      - name: Bundle TabStreamDeck.apk inside StreamDeck-Windows.zip & Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls -laR release-artifacts
           APK_FILE=$(find release-artifacts -type f -name "TabStreamDeck.apk" | head -n 1)
           EXE_FILE=$(find release-artifacts -type f -name "StreamDeckManager.exe" | head -n 1)
           ZIP_FILE=$(find release-artifacts -type f -name "StreamDeck-Windows.zip" | head -n 1)
+          mkdir -p bundle_tmp/downloads
+          unzip -q "$ZIP_FILE" -d bundle_tmp
+          cp "$APK_FILE" bundle_tmp/downloads/TabStreamDeck.apk
+          (cd bundle_tmp && zip -qr ../StreamDeck-Windows.zip .)
+          ZIP_FILE="$(pwd)/StreamDeck-Windows.zip"
           TAG="${GITHUB_REF_NAME}"
-          NOTES="Stream Deck ${TAG} — Windows PC + Samsung Galaxy Tab S2 (Android 5.0–7.0)\n\n### Downloads\n- **Android (Tab S2 / Android 5.0+):** \`TabStreamDeck.apk\`\n- **Windows PC (Full Bundle):** \`StreamDeck-Windows.zip\` (extract and run \`windows-app\\StreamDeckManager.exe\` or \`start-windows.bat\`)\n- **Windows Tray App Only:** \`StreamDeckManager.exe\`"
+          NOTES="Stream Deck ${TAG} — Windows PC + Samsung Galaxy Tab S2 (Android 5.0–7.0)\n\n### Easiest Setup (Download ONE File)\n1. Download **\`StreamDeck-Windows.zip\`** on your Windows PC and extract it (it already includes \`StreamDeckManager.exe\` AND \`downloads\\TabStreamDeck.apk\`).\n2. Double-click **\`SETUP-AND-START.bat\`**.\n3. Plug in your Samsung Tab S2 via USB (with USB Debugging ON) and click **Install App on Tablet (USB)** → **Wake, Unlock & Launch on Tablet**."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_FILE" "$EXE_FILE" "$ZIP_FILE" --clobber
           else

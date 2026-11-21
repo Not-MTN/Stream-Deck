@@ -41,7 +41,7 @@ namespace StreamDeckManager
             autoLaunchFile = Path.Combine(dataDir, "autolaunch.flag");
 
             Text = "Wi-Fi & USB Stream Deck Manager v1.1.0";
-            Size = new Size(560, 515);
+            Size = new Size(560, 550);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(15, 19, 28);
             ForeColor = Color.FromArgb(241, 245, 249);
@@ -192,12 +192,28 @@ namespace StreamDeckManager
             };
             Controls.Add(btnConnIp);
 
-            var lblPin = new Label { Text = "Tablet Lockscreen PIN / Password (optional):", Location = new Point(18, 230), AutoSize = true };
+            var btnInstallApk = new Button
+            {
+                Text = "Install App on Tablet (USB)",
+                Location = new Point(210, 218),
+                Size = new Size(318, 28),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.FromArgb(147, 197, 253),
+                FlatStyle = FlatStyle.Flat
+            };
+            btnInstallApk.Click += async (s, e) =>
+            {
+                AppendLog("Installing TabStreamDeck.apk onto tablet over USB...");
+                await PostAdb("/api/adb/install", "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\"}");
+            };
+            Controls.Add(btnInstallApk);
+
+            var lblPin = new Label { Text = "Tablet Lockscreen PIN / Password (optional):", Location = new Point(18, 256), AutoSize = true };
             Controls.Add(lblPin);
 
             txtPin = new TextBox
             {
-                Location = new Point(18, 252),
+                Location = new Point(18, 278),
                 Size = new Size(180, 26),
                 UseSystemPasswordChar = true,
                 BackColor = Color.FromArgb(11, 14, 20),
@@ -209,7 +225,7 @@ namespace StreamDeckManager
             btnLaunchTablet = new Button
             {
                 Text = "Wake, Unlock && Launch on Tablet",
-                Location = new Point(210, 248),
+                Location = new Point(210, 274),
                 Size = new Size(318, 34),
                 BackColor = Color.FromArgb(16, 185, 129),
                 ForeColor = Color.Black,
@@ -223,7 +239,7 @@ namespace StreamDeckManager
             chkSavePin = new CheckBox
             {
                 Text = "Remember PIN securely (Windows DPAPI)",
-                Location = new Point(18, 290),
+                Location = new Point(18, 316),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(203, 213, 225)
             };
@@ -233,7 +249,7 @@ namespace StreamDeckManager
             chkAutoLaunch = new CheckBox
             {
                 Text = "Auto-launch tablet when PC Stream Deck opens",
-                Location = new Point(268, 290),
+                Location = new Point(268, 316),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(203, 213, 225)
             };
@@ -245,8 +261,8 @@ namespace StreamDeckManager
 
             txtLog = new TextBox
             {
-                Location = new Point(18, 324),
-                Size = new Size(510, 140),
+                Location = new Point(18, 350),
+                Size = new Size(510, 148),
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
