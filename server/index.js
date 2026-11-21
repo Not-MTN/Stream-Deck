@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -273,7 +274,55 @@ function createApp(opts = {}) {
     broadcastClients();
   });
 
-  function readJsonBody(req) {
+  const DEFAULT_RELEASE_APK_URL = 'https://github.com/Not-MTN/Stream-Deck/releases/latest/download/TabStreamDeck.apk';
+
+function downloadHttpsToFile(urlStr, destPath, redirectsLeft = 6) {
+  return new Promise((resolve, reject) => {
+    const mod = urlStr.startsWith('https:') ? https : http;
+    const req = mod.get(urlStr, { headers: { 'User-Agent': 'TabStreamDeck-PC/1.1.0' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) return reject(new Error('Too many redirects'));
+        const nextUrl = new URL(res.headers.location, urlStr).toString();
+        return downloadHttpsToFile(nextUrl, destPath, redirectsLeft - 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode} downloading APK`));
+      }
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      const tmpPath = `${destPath}.tmp`;
+      const out = fs.createWriteStream(tmpPath);
+      res.pipe(out);
+      out.on('finish', () => {
+        out.close(() => {
+          try {
+            const stat = fs.statSync(tmpPath);
+            const fd = fs.openSync(tmpPath, 'r');
+            const magic = Buffer.alloc(2);
+            fs.readSync(fd, magic, 0, 2, 0);
+            fs.closeSync(fd);
+            if (stat.size < 50000 || magic.toString('ascii') !== 'PK') {
+              fs.unlinkSync(tmpPath);
+              return reject(new Error('Downloaded file is not a valid APK'));
+            }
+            fs.renameSync(tmpPath, destPath);
+            resolve({ ok: true, path: destPath, sizeKB: Math.round(stat.size / 1024) });
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+      out.on('error', reject);
+    });
+    req.setTimeout(30000, () => {
+      req.destroy(new Error('Download timed out'));
+    });
+    req.on('error', reject);
+  });
+}
+
+function readJsonBody(req) {
     return new Promise((resolve, reject) => {
       let body = '';
       let size = 0;
@@ -571,6 +620,17 @@ function createApp(opts = {}) {
           });
         }
 
+        if (req.method === 'POST' && pathname === '/api/apk/fetch-release') {
+          const destPath = path.resolve(__dirname, '..', 'downloads', 'TabStreamDeck.apk');
+          const result = await downloadHttpsToFile(DEFAULT_RELEASE_APK_URL, destPath);
+          return sendJson(res, 200, {
+            ok: true,
+            filename: 'TabStreamDeck.apk',
+            sizeKB: result.sizeKB,
+            message: `Downloaded TabStreamDeck.apk (${result.sizeKB} KB) to PC`,
+          });
+        }
+
         if (req.method === 'POST' && pathname === '/api/adb/install') {
           const body = await readJsonBody(req);
           const result = await adb.installApk(body.serial || '');
@@ -612,7 +672,7 @@ function createApp(opts = {}) {
       const apk = findApkFile();
       if (!apk.exists) {
         res.writeHead(404, { 'Content-Type': 'text/plain' });
-        res.end('TabStreamDeck.apk not found yet. Run build-android-apk.bat on PC or use the web app at /');
+        res.end('TabStreamDeck.apk not found yet. Click "Download APK to PC" in the Editor or run build-android-apk.bat.');
         return;
       }
       const stat = fs.statSync(apk.path);
@@ -620,8 +680,14 @@ function createApp(opts = {}) {
         'Content-Type': 'application/vnd.android.package-archive',
         'Content-Disposition': 'attachment; filename="TabStreamDeck.apk"',
         'Content-Length': stat.size,
-        'Cache-Control': 'no-cache',
+        'Accept-Ranges': 'none',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store, no-cache',
       });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
       fs.createReadStream(apk.path).pipe(res);
       return;
     }

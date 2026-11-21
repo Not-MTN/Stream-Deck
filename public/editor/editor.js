@@ -1171,6 +1171,12 @@
     if (res.ok) refreshAdbDevices();
   };
 
+  $('btn-apk-fetch').onclick = async () => {
+    $('adb-result-box').innerHTML = '<strong>Downloading...</strong> Fetching TabStreamDeck.apk (v1.1.0) from GitHub Releases to your PC...';
+    const res = await api('POST', '/api/apk/fetch-release', {});
+    $('adb-result-box').innerHTML = `<strong>${res.ok ? 'APK Ready on PC!' : 'Download Error'}:</strong> ${escapeHtml(res.message || res.error || '')} ${res.ok ? 'Click "Push & Install APK via USB" or open /download on the tablet.' : ''}`;
+  };
+
   $('btn-adb-install').onclick = async () => {
     const serial = $('adb-device-select').value;
     $('adb-result-box').innerHTML = '<strong>Installing...</strong> Pushing APK to tablet via ADB...';

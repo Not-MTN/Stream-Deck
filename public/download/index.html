@@ -72,9 +72,10 @@
       </div>
       <ol>
         <li>On your Samsung Tab S2, open <strong>Settings → Lock screen and security → Unknown sources</strong> and enable it.</li>
-        <li>Tap the green <strong>Download APK</strong> button above when available (or push via USB from the PC Manager).</li>
-        <li>Open the downloaded <code>TabStreamDeck.apk</code> from your Notification bar and tap <strong>Install</strong>.</li>
+        <li>Tap the green <strong>Download APK</strong> button above when available (or use <strong>Push &amp; Install APK via USB</strong> from the PC Editor if Chrome/Download Manager hangs).</li>
+        <li>Open the downloaded <code>TabStreamDeck.apk</code> from <strong>My Files → Download</strong> (or your Notification bar) and tap <strong>Install</strong>.</li>
       </ol>
+      <p class="muted" style="margin-top:10px;"><strong>Getting "Google Play has stopped" or endless "Downloading..."?</strong> Old Android Download Manager often stalls on external HTTPS sites. Either use the blue <strong>Open Instant Web Stream Deck</strong> button above (works immediately with no APK), or install over USB from your PC using <strong>Push &amp; Install APK via USB</strong> — it completely bypasses Google Play and the browser downloader.</p>
     </div>
   </div>
 
@@ -91,7 +92,7 @@
           try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
           if (data.exists) {
             box.innerHTML =
-              '<a class="btn btn-green" href="/download/TabStreamDeck.apk">Download ' +
+              '<a class="btn btn-green" href="/download/TabStreamDeck.apk" download="TabStreamDeck.apk">Download ' +
               data.filename + ' (' + data.sizeKB + ' KB)</a>' +
               '<p class="muted" style="margin-top:8px;">Signed with v1 + v2 APK signatures for Android 5.0–14 compatibility.</p>';
           } else {
