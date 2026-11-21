@@ -84,19 +84,65 @@
 
   function playTone(kind) {
     try {
+      if (kind && String(kind).indexOf('/sounds/') === 0) {
+        var audio = new Audio(kind);
+        audio.play();
+        return;
+      }
       var AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       var ctx = new AudioCtx();
-      var osc = ctx.createOscillator();
-      var gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = kind === 'alarm' ? 880 : 660;
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.26);
+      var now = ctx.currentTime;
+      function note(freq, startOffset, dur, type, vol) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        gain.gain.setValueAtTime(vol || 0.09, now + startOffset);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + dur + 0.02);
+      }
+      if (kind === 'airhorn') {
+        note(392, 0, 0.22, 'sawtooth', 0.11);
+        note(494, 0, 0.22, 'sawtooth', 0.09);
+        note(392, 0.24, 0.42, 'sawtooth', 0.12);
+        note(494, 0.24, 0.42, 'sawtooth', 0.10);
+      } else if (kind === 'laser') {
+        var lo = ctx.createOscillator();
+        var lg = ctx.createGain();
+        lo.type = 'sawtooth';
+        lo.frequency.setValueAtTime(1100, now);
+        lo.frequency.exponentialRampToValueAtTime(140, now + 0.22);
+        lg.gain.setValueAtTime(0.1, now);
+        lg.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+        lo.connect(lg);
+        lg.connect(ctx.destination);
+        lo.start(now);
+        lo.stop(now + 0.24);
+      } else if (kind === 'powerup') {
+        note(523, 0, 0.09, 'triangle', 0.09);
+        note(659, 0.08, 0.09, 'triangle', 0.09);
+        note(784, 0.16, 0.11, 'triangle', 0.1);
+        note(1046, 0.26, 0.22, 'triangle', 0.11);
+      } else if (kind === 'success') {
+        note(587, 0, 0.11, 'sine', 0.09);
+        note(880, 0.1, 0.24, 'sine', 0.1);
+      } else if (kind === 'buzz') {
+        note(140, 0, 0.32, 'sawtooth', 0.11);
+      } else if (kind === 'ding') {
+        note(1046, 0, 0.36, 'sine', 0.1);
+      } else if (kind === 'alarm') {
+        note(880, 0, 0.16, 'square', 0.07);
+        note(880, 0.2, 0.16, 'square', 0.07);
+      } else if (kind === 'click') {
+        note(520, 0, 0.04, 'sine', 0.04);
+      } else {
+        note(660, 0, 0.16, 'sine', 0.08);
+        note(880, 0.1, 0.22, 'sine', 0.08);
+      }
     } catch (e) {}
   }
 

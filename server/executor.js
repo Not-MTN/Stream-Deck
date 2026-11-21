@@ -160,11 +160,22 @@ class ActionExecutor {
       case 'obs':
         return this.obs.execute(config.action, config);
 
-      case 'sound':
-        if (config.target === 'tablet') {
-          return { ok: true, clientSound: config.tone || 'chime', message: 'Playing alert on tablet' };
+      case 'sound': {
+        const target = config.target || 'tablet';
+        const clientSound = config.url || config.tone || 'chime';
+        if (target === 'tablet') {
+          return { ok: true, clientSound, message: 'Playing sound on tablet' };
         }
-        return this.bridge.playSound(config.path);
+        let pcPath = config.path || '';
+        if (!pcPath && config.url && String(config.url).startsWith('/sounds/')) {
+          pcPath = this.store.getSoundFilePath(config.url.replace('/sounds/', '')) || '';
+        }
+        const pcRes = await this.bridge.playSound(pcPath);
+        if (target === 'both') {
+          return { ...pcRes, clientSound };
+        }
+        return pcRes;
+      }
 
       case 'toggle': {
         const btnId = button ? button.id : config.id || 'toggle';

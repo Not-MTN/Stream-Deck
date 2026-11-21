@@ -322,13 +322,13 @@ function downloadHttpsToFile(urlStr, destPath, redirectsLeft = 6) {
   });
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
       let body = '';
       let size = 0;
       req.on('data', (chunk) => {
         size += chunk.length;
-        if (size > 2 * 1024 * 1024) {
+        if (size > maxBytes) {
           reject(new Error('Body too large'));
           req.destroy();
           return;
@@ -533,6 +533,17 @@ function readJsonBody(req) {
           return sendJson(res, 200, { ok: true, url });
         }
 
+        if (req.method === 'GET' && pathname === '/api/sounds') {
+          return sendJson(res, 200, { sounds: store.listCustomSounds() });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/sounds') {
+          const body = await readJsonBody(req);
+          const saved = store.saveCustomSound(body.dataUrl, body.name || 'sfx');
+          if (!saved) return sendJson(res, 400, { ok: false, error: 'Unsupported audio format (use MP3/WAV/OGG/M4A)' });
+          return sendJson(res, 200, { ok: true, ...saved });
+        }
+
         if (req.method === 'POST' && pathname === '/api/trigger') {
           const body = await readJsonBody(req);
           if (!body.fromEditor && !isAuthorized(req, body.pin || body.token)) {
@@ -689,6 +700,25 @@ function readJsonBody(req) {
         return;
       }
       fs.createReadStream(apk.path).pipe(res);
+      return;
+    }
+
+    if (pathname.startsWith('/sounds/')) {
+      const soundPath = store.getSoundFilePath(pathname.replace('/sounds/', ''));
+      if (!soundPath) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Sound not found');
+        return;
+      }
+      const stat = fs.statSync(soundPath);
+      const ext = path.extname(soundPath).toLowerCase();
+      const mime = ext === '.mp3' ? 'audio/mpeg' : ext === '.ogg' ? 'audio/ogg' : ext === '.m4a' ? 'audio/mp4' : ext === '.webm' ? 'audio/webm' : 'audio/wav';
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': stat.size,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      fs.createReadStream(soundPath).pipe(res);
       return;
     }
 

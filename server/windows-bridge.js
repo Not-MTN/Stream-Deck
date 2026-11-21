@@ -307,17 +307,26 @@ while ($true) {
                 }
             }
             'play_sound' {
-                $p = [string]$req.path
+                $p = [Environment]::ExpandEnvironmentVariables([string]$req.path)
                 if (Test-Path $p) {
-                    $sp = New-Object System.Media.SoundPlayer $p
-                    $sp.Play()
+                    if ($p -match '\.wav$') {
+                        $sp = New-Object System.Media.SoundPlayer $p
+                        $sp.Play()
+                    } else {
+                        Add-Type -AssemblyName PresentationCore -ErrorAction SilentlyContinue
+                        $mp = New-Object System.Windows.Media.MediaPlayer
+                        $mp.Open([Uri]$p)
+                        $mp.Volume = 1.0
+                        $mp.Play()
+                    }
+                    $res.message = "Playing $(Split-Path -Leaf $p) on PC"
                 } else {
                     $res.ok = $false
                     $res.error = "Sound file not found: $p"
                 }
             }
             'launch' {
-                $target = [string]$req.target
+                $target = [Environment]::ExpandEnvironmentVariables([string]$req.target)
                 $args = [string]$req.args
                 $resolved = $target
                 if ($target -notmatch '^[a-zA-Z]+://' -and -not (Test-Path $target)) {
@@ -758,13 +767,17 @@ class OSBridge {
   }
 
   async openUrl(url) {
-    if (!url || !/^https?:\/\//i.test(url)) {
-      return { ok: false, error: 'URL must start with http:// or https://' };
+    let clean = String(url || '').trim();
+    if (!clean) {
+      return { ok: false, error: 'Missing website URL' };
+    }
+    if (!/^[a-zA-Z]+:\/\//i.test(clean)) {
+      clean = `https://${clean}`;
     }
     if (!this.isWindows) {
-      return { ok: true, simulated: true, message: `Simulated open URL: ${url}` };
+      return { ok: true, simulated: true, message: `Simulated open URL: ${clean}` };
     }
-    return this._sendWorker({ op: 'launch', target: url, args: '' });
+    return this._sendWorker({ op: 'launch', target: clean, args: '' });
   }
 
   async playSound(soundPath) {

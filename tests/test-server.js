@@ -242,7 +242,30 @@ async function runTests() {
     assert.ok(icoUpload.body.url && icoUpload.body.url.startsWith('/icons/'));
     const icoGet = await requestJson(baseUrl, 'GET', icoUpload.body.url);
     assert.strictEqual(icoGet.status, 200);
-    console.log('  [PASS] Windows app picker & custom button icon upload/serve');
+
+    // Custom soundboard audio upload, serve, and trigger (tablet + both + open_url auto https)
+    const tinyWav = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+    const sndUpload = await requestJson(baseUrl, 'POST', '/api/sounds', { dataUrl: tinyWav, name: 'airhorn' });
+    assert.strictEqual(sndUpload.status, 200);
+    assert.ok(sndUpload.body.url && sndUpload.body.url.startsWith('/sounds/'));
+    const sndList = await requestJson(baseUrl, 'GET', '/api/sounds');
+    assert.ok(sndList.body.sounds.some((s) => s.url === sndUpload.body.url));
+    const sndGet = await requestJson(baseUrl, 'GET', sndUpload.body.url);
+    assert.strictEqual(sndGet.status, 200);
+    const trigSfx = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      type: 'sound',
+      config: { target: 'both', url: sndUpload.body.url },
+      fromEditor: true,
+    });
+    assert.strictEqual(trigSfx.body.ok, true);
+    assert.strictEqual(trigSfx.body.clientSound, sndUpload.body.url);
+    const trigUrl = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      type: 'open_url',
+      config: { url: 'youtube.com' },
+      fromEditor: true,
+    });
+    assert.strictEqual(trigUrl.body.ok, true);
+    console.log('  [PASS] Windows app picker, custom icons, soundboard upload/play, and smart links');
 
     // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
     if (app.discovery && app.discovery.active) {

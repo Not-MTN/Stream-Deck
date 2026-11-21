@@ -113,6 +113,50 @@
           </div>
 
           <div class="field">
+            <label class="field-label" for="inp-quick-preset">1-Click Shortcut Preset (Any Link, App, Folder, or SFX)</label>
+            <select id="inp-quick-preset" class="input">
+              <option value="">-- Pick a ready-made shortcut (optional) --</option>
+              <optgroup label="Links &amp; Websites">
+                <option value="url_custom">Website Link (Custom URL)</option>
+                <option value="url_youtube">YouTube</option>
+                <option value="url_twitch">Twitch</option>
+                <option value="url_netflix">Netflix</option>
+                <option value="url_chatgpt">ChatGPT</option>
+                <option value="url_gmail">Gmail</option>
+                <option value="url_github">GitHub</option>
+              </optgroup>
+              <optgroup label="Popular Apps">
+                <option value="app_spotify">Spotify</option>
+                <option value="app_discord">Discord</option>
+                <option value="app_telegram">Telegram</option>
+                <option value="app_steam">Steam</option>
+                <option value="app_chrome">Google Chrome</option>
+                <option value="app_vscode">VS Code</option>
+                <option value="app_obs">OBS Studio</option>
+                <option value="app_vlc">VLC Player</option>
+              </optgroup>
+              <optgroup label="Windows Folders">
+                <option value="dir_downloads">Downloads Folder</option>
+                <option value="dir_documents">Documents Folder</option>
+                <option value="dir_pictures">Pictures Folder</option>
+              </optgroup>
+              <optgroup label="Sound Effects (SFX)">
+                <option value="sfx_airhorn">SFX: Airhorn</option>
+                <option value="sfx_laser">SFX: Laser</option>
+                <option value="sfx_powerup">SFX: Power-Up</option>
+                <option value="sfx_success">SFX: Success Ding</option>
+                <option value="sfx_buzz">SFX: Buzzer</option>
+                <option value="sfx_custom">Upload Custom MP3 / WAV Sound Effect</option>
+              </optgroup>
+              <optgroup label="Spotify Controls">
+                <option value="sp_play">Spotify: Play / Pause</option>
+                <option value="sp_next">Spotify: Next Song</option>
+                <option value="sp_like">Spotify: Like Song</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <div class="field">
             <label class="field-label" for="inp-label">Label</label>
             <input id="inp-label" class="input" type="text" maxlength="28">
           </div>

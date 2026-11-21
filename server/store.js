@@ -7,6 +7,7 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const DEFAULT_PATH = path.join(ROOT_DIR, 'config', 'default-deck.json');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const ICONS_DIR = path.join(DATA_DIR, 'icons');
+const SOUNDS_DIR = path.join(DATA_DIR, 'sounds');
 const DECK_PATH = path.join(DATA_DIR, 'deck.json');
 
 const PAGE_TEMPLATES = {
@@ -283,6 +284,44 @@ class DeckStore {
     if (!safe || safe.includes('..')) return null;
     const full = path.join(ICONS_DIR, safe);
     return fs.existsSync(full) ? full : null;
+  }
+
+  saveCustomSound(dataUrl, originalName = '') {
+    const match = String(dataUrl || '').match(/^data:audio\/([a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i);
+    if (!match) return null;
+    const mimeSub = match[1].toLowerCase();
+    let ext = 'wav';
+    if (mimeSub.includes('mpeg') || mimeSub === 'mp3') ext = 'mp3';
+    else if (mimeSub.includes('ogg')) ext = 'ogg';
+    else if (mimeSub.includes('mp4') || mimeSub.includes('m4a') || mimeSub.includes('aac')) ext = 'm4a';
+    else if (mimeSub.includes('webm')) ext = 'webm';
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.length > 2 * 1024 * 1024) {
+      throw new Error('Sound file too large (max 2 MB)');
+    }
+    if (!fs.existsSync(SOUNDS_DIR)) fs.mkdirSync(SOUNDS_DIR, { recursive: true });
+    const baseClean = path
+      .basename(String(originalName || 'sfx'), path.extname(String(originalName || '')))
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 24) || 'sfx';
+    const filename = `${baseClean}-${Date.now().toString(36)}.${ext}`;
+    fs.writeFileSync(path.join(SOUNDS_DIR, filename), buf);
+    return { url: `/sounds/${filename}`, filename };
+  }
+
+  getSoundFilePath(filename) {
+    const safe = path.basename(String(filename || ''));
+    if (!safe || safe.includes('..')) return null;
+    const full = path.join(SOUNDS_DIR, safe);
+    return fs.existsSync(full) ? full : null;
+  }
+
+  listCustomSounds() {
+    if (!fs.existsSync(SOUNDS_DIR)) return [];
+    return fs
+      .readdirSync(SOUNDS_DIR)
+      .filter((f) => /\.(wav|mp3|ogg|m4a|webm)$/i.test(f))
+      .map((f) => ({ filename: f, url: `/sounds/${f}` }));
   }
 }
 
