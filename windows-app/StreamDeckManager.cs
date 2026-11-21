@@ -171,7 +171,13 @@ namespace StreamDeckManager
             };
             btnEnableWifi.Click += async (s, e) =>
             {
-                await PostAdb("/api/adb/wifi-enable", "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\"}");
+                string resJson = await PostAdb("/api/adb/wifi-enable", "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\"}");
+                string target = ExtractJsonField(resJson, "target");
+                if (!string.IsNullOrEmpty(target))
+                {
+                    int cIdx = target.IndexOf(':');
+                    txtWifiIp.Text = cIdx > 0 ? target.Substring(0, cIdx) : target;
+                }
                 await RefreshDevicesAsync();
             };
             Controls.Add(btnEnableWifi);
@@ -544,20 +550,26 @@ namespace StreamDeckManager
                     }
                     catch { }
 
+                    string prevSerial = SelectedSerial();
                     string json = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/adb/status");
                     cmbDevices.Items.Clear();
                     int pos = 0;
+                    int restoreIdx = 0;
                     while ((pos = json.IndexOf("\"serial\":\"", pos, StringComparison.Ordinal)) != -1)
                     {
                         pos += 10;
                         int end = json.IndexOf("\"", pos, StringComparison.Ordinal);
                         if (end == -1) break;
                         string serial = json.Substring(pos, end - pos);
+                        if (!string.IsNullOrEmpty(prevSerial) && serial == prevSerial)
+                        {
+                            restoreIdx = cmbDevices.Items.Count;
+                        }
                         cmbDevices.Items.Add(serial + " | Android Tablet");
                     }
                     if (cmbDevices.Items.Count > 0)
                     {
-                        cmbDevices.SelectedIndex = 0;
+                        cmbDevices.SelectedIndex = restoreIdx;
                         AppendLog("Tablet detected! (" + cmbDevices.Items.Count + " device(s))");
                     }
                     else
@@ -593,7 +605,7 @@ namespace StreamDeckManager
             return end > idx ? json.Substring(idx, end - idx).Replace("\\\"", "\"") : "";
         }
 
-        private async Task PostAdb(string path, string jsonBody)
+        private async Task<string> PostAdb(string path, string jsonBody)
         {
             try
             {
@@ -603,11 +615,13 @@ namespace StreamDeckManager
                     wc.Encoding = Encoding.UTF8;
                     string res = await wc.UploadStringTaskAsync("http://127.0.0.1:" + Port + path, "POST", jsonBody);
                     AppendLog(path + " -> " + res);
+                    return res;
                 }
             }
             catch (Exception ex)
             {
                 AppendLog("ERROR " + path + ": " + ex.Message);
+                return "";
             }
         }
 
