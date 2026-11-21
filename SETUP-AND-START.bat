@@ -14,59 +14,70 @@ if "%NODE_EXE%"=="" where node >nul 2>nul && set "NODE_EXE=node"
 if "%NODE_EXE%"=="" if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
 if "%NODE_EXE%"=="" if exist "%LocalAppData%\Programs\nodejs\node.exe" set "NODE_EXE=%LocalAppData%\Programs\nodejs\node.exe"
 
-if "%NODE_EXE%"=="" (
-  echo [1/4] Node.js not found. Installing Node.js LTS via winget...
-  where winget >nul 2>nul
-  if %errorlevel% equ 0 (
-    winget install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
-    set "PATH=%PATH%;%ProgramFiles%\nodejs"
-    if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
-  )
-)
+if "%NODE_EXE%"=="" goto install_node
+echo [1/4] Node.js is ready.
+goto check_adb
 
+:install_node
+echo [1/4] Node.js not found. Installing Node.js LTS via winget...
+where winget >nul 2>nul
+if %errorlevel% equ 0 (
+  winget install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
+  set "PATH=%PATH%;%ProgramFiles%\nodejs"
+  if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
+)
 if "%NODE_EXE%"=="" (
   echo [ACTION NEEDED] Please install Node.js LTS from https://nodejs.org/ and run this file again.
   start https://nodejs.org/
   pause
   exit /b 1
-) else (
-  echo [1/4] Node.js is ready.
 )
+echo [1/4] Node.js is ready.
 
+:check_adb
 :: 2. Check ADB for USB cable install and wake/unlock
-if not exist "tools\platform-tools\adb.exe" (
-  echo [2/4] Downloading official Android USB tool adb.exe...
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-adb-windows.ps1"
-  if errorlevel 1 (
-    echo [WARN] Could not download adb.exe right now - Wi-Fi mode still works!
-    echo        If dl.google.com is blocked in your region, turn on a VPN and re-run setup-adb-windows.ps1.
-  )
-) else (
+if exist "tools\platform-tools\adb.exe" (
   echo [2/4] ADB USB tool is ready.
+  goto check_apk
+)
+echo [2/4] Downloading official Android USB tool adb.exe...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-adb-windows.ps1"
+if errorlevel 1 (
+  echo [WARN] Could not download adb.exe right now - Wi-Fi mode still works!
 )
 
+:check_apk
 :: 3. Check TabStreamDeck.apk
-if not exist "downloads\TabStreamDeck.apk" (
-  echo [3/4] Downloading TabStreamDeck.apk to downloads\TabStreamDeck.apk...
-  if not exist "downloads" mkdir "downloads"
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { Invoke-WebRequest -Uri 'https://github.com/Not-MTN/Stream-Deck/releases/latest/download/TabStreamDeck.apk' -OutFile 'downloads\TabStreamDeck.apk' } catch { Write-Host 'Will use Instant Web Deck if offline.' }"
-) else (
+if exist "downloads\TabStreamDeck.apk" (
   echo [3/4] TabStreamDeck.apk is already ready!
+  goto check_firewall
 )
+echo [3/4] Downloading TabStreamDeck.apk to downloads\TabStreamDeck.apk...
+if not exist "downloads" mkdir "downloads"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { Invoke-WebRequest -Uri 'https://github.com/Not-MTN/Stream-Deck/releases/latest/download/TabStreamDeck.apk' -OutFile 'downloads\TabStreamDeck.apk' } catch { Write-Host 'Will use Instant Web Deck if offline.' }"
 
+:check_firewall
 :: 4. Ensure Windows Firewall allows TCP 8420 and UDP 8421 on ANY profile
 netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (UDP 8421)" >nul 2>nul
-if %errorlevel% neq 0 (
-  echo [4/4] Opening Windows Firewall TCP 8420 and UDP 8421 so your tablet can connect...
-  powershell -NoProfile -Command "Start-Process -Wait -Verb RunAs -FilePath 'cmd.exe' -ArgumentList '/c netsh advfirewall firewall delete rule name=\"Wi-Fi Stream Deck (TCP 8420)\" & netsh advfirewall firewall delete rule name=\"Wi-Fi Stream Deck (UDP 8421)\" & netsh advfirewall firewall add rule name=\"Wi-Fi Stream Deck (TCP 8420)\" dir=in action=allow protocol=TCP localport=8420 profile=any & netsh advfirewall firewall add rule name=\"Wi-Fi Stream Deck (UDP 8421)\" dir=in action=allow protocol=UDP localport=8421 profile=any'"
-) else (
+if %errorlevel% equ 0 (
   echo [4/4] Firewall rules are ready.
+  goto launch_app
 )
+echo [4/4] Opening Windows Firewall TCP 8420 and UDP 8421...
+call "%~dp0open-firewall.bat" --nopause
 
+:launch_app
 echo.
 echo Starting Stream Deck Manager...
 if exist "windows-app\StreamDeckManager.exe" (
   start "" "%CD%\windows-app\StreamDeckManager.exe" "%CD%" --auto-launch
+  if errorlevel 1 (
+    echo [ERROR] Failed to start StreamDeckManager.exe.
+    pause
+    exit /b 1
+  )
+  echo [OK] Stream Deck Manager is running!
+  timeout /t 3 >nul
 ) else (
   call "%CD%\windows-app\build-windows-app.bat"
 )
