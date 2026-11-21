@@ -137,17 +137,27 @@ async function runTests() {
 
     const deckRes = await requestJson(baseUrl, 'GET', '/api/deck');
     assert.strictEqual(deckRes.status, 200);
-    assert.ok(deckRes.body.pages.length >= 4);
+    assert.ok(deckRes.body.pages.length >= 5);
+    assert.ok(deckRes.body.pages.some((p) => p.id === 'spotify'), 'Should include Spotify page');
+    assert.ok(deckRes.body.pages.some((p) => p.id === 'apps' && p.buttons.some((b) => b.label === 'Telegram') && p.buttons.some((b) => b.label === 'Steam') && p.buttons.some((b) => b.label === 'Discord')), 'Quick Apps should include Telegram, Steam, Discord');
 
     const tpls = await requestJson(baseUrl, 'GET', '/api/templates');
     assert.strictEqual(tpls.status, 200);
-    assert.ok(tpls.body.templates.length >= 3);
+    assert.ok(tpls.body.templates.length >= 5);
     console.log('  [PASS] Core REST endpoints');
 
-    // Action triggers (button + toggle + multi-action + volume)
-    const trigCopy = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-copy' });
-    assert.strictEqual(trigCopy.status, 200);
-    assert.strictEqual(trigCopy.body.ok, true);
+    // Action triggers (button + toggle + multi-action + volume + spotify + popular apps)
+    const trigUndo = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-undo' });
+    assert.strictEqual(trigUndo.status, 200);
+    assert.strictEqual(trigUndo.body.ok, true);
+
+    const trigSpotify = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-sp-like' });
+    assert.strictEqual(trigSpotify.status, 200);
+    assert.strictEqual(trigSpotify.body.ok, true);
+
+    const trigTelegram = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-app-telegram' });
+    assert.strictEqual(trigTelegram.status, 200);
+    assert.strictEqual(trigTelegram.body.ok, true);
 
     const trigToggle1 = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-call-mute' });
     assert.strictEqual(trigToggle1.body.active, true);
@@ -232,7 +242,41 @@ async function runTests() {
     assert.ok(icoUpload.body.url && icoUpload.body.url.startsWith('/icons/'));
     const icoGet = await requestJson(baseUrl, 'GET', icoUpload.body.url);
     assert.strictEqual(icoGet.status, 200);
-    console.log('  [PASS] Windows app picker & custom button icon upload/serve');
+
+    // Custom soundboard audio upload, serve, and trigger (tablet + both + open_url auto https)
+    const tinyWav = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+    const sndUpload = await requestJson(baseUrl, 'POST', '/api/sounds', { dataUrl: tinyWav, name: 'airhorn' });
+    assert.strictEqual(sndUpload.status, 200);
+    assert.ok(sndUpload.body.url && sndUpload.body.url.startsWith('/sounds/'));
+    const sndList = await requestJson(baseUrl, 'GET', '/api/sounds');
+    assert.ok(sndList.body.sounds.some((s) => s.url === sndUpload.body.url));
+    const sndGet = await requestJson(baseUrl, 'GET', sndUpload.body.url);
+    assert.strictEqual(sndGet.status, 200);
+    const trigSfx = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      type: 'sound',
+      config: { target: 'both', url: sndUpload.body.url },
+      fromEditor: true,
+    });
+    assert.strictEqual(trigSfx.body.ok, true);
+    assert.strictEqual(trigSfx.body.clientSound, sndUpload.body.url);
+    const trigUrl = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      type: 'open_url',
+      config: { url: 'youtube.com' },
+      fromEditor: true,
+    });
+    assert.strictEqual(trigUrl.body.ok, true);
+
+    const trigAppVol = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      type: 'app_volume',
+      config: { processName: 'spotify', action: 'up' },
+      fromEditor: true,
+    });
+    assert.strictEqual(trigAppVol.body.ok, true);
+    assert.strictEqual(trigAppVol.body.processName, 'spotify');
+
+    const stMedia = await requestJson(baseUrl, 'GET', '/api/state');
+    assert.ok(stMedia.body && typeof stMedia.body.mediaInfo === 'object', 'State should expose mediaInfo');
+    console.log('  [PASS] Windows app picker, custom icons, soundboard upload/play, app_volume, mediaInfo, and smart links');
 
     // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
     if (app.discovery && app.discovery.active) {

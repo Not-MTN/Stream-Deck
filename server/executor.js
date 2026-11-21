@@ -128,11 +128,35 @@ class ActionExecutor {
         return res;
       }
 
+      case 'app_volume': {
+        const appName = config.processName || config.app || 'Spotify';
+        let mode = config.mode || 'delta';
+        let val = config.value !== undefined ? config.value : 10;
+        if (config.action === 'up') {
+          mode = 'delta';
+          val = 10;
+        } else if (config.action === 'down') {
+          mode = 'delta';
+          val = -10;
+        } else if (config.action === 'mute') {
+          mode = 'mute';
+          val = 0;
+        } else if (config.action === 'set') {
+          mode = 'set';
+          val = config.value !== undefined ? config.value : 50;
+        }
+        const res = await this.bridge.adjustAppVolume({ app: appName, mode, value: val });
+        return { ...res, processName: appName };
+      }
+
       case 'type_text':
         return this.bridge.typeText(config.text || '', config.mode || 'clipboard');
 
       case 'launch':
         return this.bridge.launchApp(config.target, config.args || '');
+
+      case 'spotify':
+        return this.bridge.spotifyControl(config.action || 'play_pause');
 
       case 'open_url':
         return this.bridge.openUrl(config.url);
@@ -157,11 +181,22 @@ class ActionExecutor {
       case 'obs':
         return this.obs.execute(config.action, config);
 
-      case 'sound':
-        if (config.target === 'tablet') {
-          return { ok: true, clientSound: config.tone || 'chime', message: 'Playing alert on tablet' };
+      case 'sound': {
+        const target = config.target || 'tablet';
+        const clientSound = config.url || config.tone || 'chime';
+        if (target === 'tablet') {
+          return { ok: true, clientSound, message: 'Playing sound on tablet' };
         }
-        return this.bridge.playSound(config.path);
+        let pcPath = config.path || '';
+        if (!pcPath && config.url && String(config.url).startsWith('/sounds/')) {
+          pcPath = this.store.getSoundFilePath(config.url.replace('/sounds/', '')) || '';
+        }
+        const pcRes = await this.bridge.playSound(pcPath);
+        if (target === 'both') {
+          return { ...pcRes, clientSound };
+        }
+        return pcRes;
+      }
 
       case 'toggle': {
         const btnId = button ? button.id : config.id || 'toggle';

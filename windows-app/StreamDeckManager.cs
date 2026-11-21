@@ -7,6 +7,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace StreamDeckManager
 {
@@ -19,6 +23,7 @@ namespace StreamDeckManager
         private TextBox txtPin;
         private CheckBox chkSavePin;
         private CheckBox chkAutoLaunch;
+        private CheckBox chkStartWithWin;
         private TextBox txtWifiIp;
         private TextBox txtLog;
         private Button btnLaunchTablet;
@@ -28,8 +33,10 @@ namespace StreamDeckManager
         private readonly string pinFile;
         private readonly string autoLaunchFile;
         private const int Port = 8420;
+        private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string RunValName = "StreamDeckManager";
 
-        public MainForm(string rootDir, bool forceAutoLaunch)
+        public MainForm(string rootDir, bool forceAutoLaunch, bool startMinimized)
         {
             repoRoot = rootDir;
             dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamDeckManager");
@@ -37,8 +44,8 @@ namespace StreamDeckManager
             pinFile = Path.Combine(dataDir, "pin.dat");
             autoLaunchFile = Path.Combine(dataDir, "autolaunch.flag");
 
-            Text = "Wi-Fi & USB Stream Deck Manager";
-            Size = new Size(560, 515);
+            Text = "Wi-Fi & USB Stream Deck Manager v1.1.0";
+            Size = new Size(560, 575);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(15, 19, 28);
             ForeColor = Color.FromArgb(241, 245, 249);
@@ -51,6 +58,12 @@ namespace StreamDeckManager
             LoadSavedSettings();
             StartNodeServer();
             InitStartupSequence(forceAutoLaunch || chkAutoLaunch.Checked);
+            if (startMinimized)
+            {
+                WindowState = FormWindowState.Minimized;
+                ShowInTaskbar = false;
+                Load += (s, e) => Hide();
+            }
         }
 
         private void BuildUI()
@@ -189,12 +202,28 @@ namespace StreamDeckManager
             };
             Controls.Add(btnConnIp);
 
-            var lblPin = new Label { Text = "Tablet Lockscreen PIN / Password (optional):", Location = new Point(18, 230), AutoSize = true };
+            var btnInstallApk = new Button
+            {
+                Text = "Install App on Tablet (USB)",
+                Location = new Point(210, 218),
+                Size = new Size(318, 28),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.FromArgb(147, 197, 253),
+                FlatStyle = FlatStyle.Flat
+            };
+            btnInstallApk.Click += async (s, e) =>
+            {
+                AppendLog("Installing TabStreamDeck.apk onto tablet over USB...");
+                await PostAdb("/api/adb/install", "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\"}");
+            };
+            Controls.Add(btnInstallApk);
+
+            var lblPin = new Label { Text = "Tablet Lockscreen PIN / Password (optional):", Location = new Point(18, 256), AutoSize = true };
             Controls.Add(lblPin);
 
             txtPin = new TextBox
             {
-                Location = new Point(18, 252),
+                Location = new Point(18, 278),
                 Size = new Size(180, 26),
                 UseSystemPasswordChar = true,
                 BackColor = Color.FromArgb(11, 14, 20),
@@ -206,7 +235,7 @@ namespace StreamDeckManager
             btnLaunchTablet = new Button
             {
                 Text = "Wake, Unlock && Launch on Tablet",
-                Location = new Point(210, 248),
+                Location = new Point(210, 274),
                 Size = new Size(318, 34),
                 BackColor = Color.FromArgb(16, 185, 129),
                 ForeColor = Color.Black,
@@ -220,7 +249,7 @@ namespace StreamDeckManager
             chkSavePin = new CheckBox
             {
                 Text = "Remember PIN securely (Windows DPAPI)",
-                Location = new Point(18, 290),
+                Location = new Point(18, 316),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(203, 213, 225)
             };
@@ -230,7 +259,7 @@ namespace StreamDeckManager
             chkAutoLaunch = new CheckBox
             {
                 Text = "Auto-launch tablet when PC Stream Deck opens",
-                Location = new Point(268, 290),
+                Location = new Point(268, 316),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(203, 213, 225)
             };
@@ -240,10 +269,20 @@ namespace StreamDeckManager
             };
             Controls.Add(chkAutoLaunch);
 
+            chkStartWithWin = new CheckBox
+            {
+                Text = "Start silently with Windows (System Tray)",
+                Location = new Point(18, 340),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(203, 213, 225)
+            };
+            chkStartWithWin.CheckedChanged += (s, e) => SetStartWithWindows(chkStartWithWin.Checked);
+            Controls.Add(chkStartWithWin);
+
             txtLog = new TextBox
             {
-                Location = new Point(18, 324),
-                Size = new Size(510, 140),
+                Location = new Point(18, 370),
+                Size = new Size(510, 152),
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
@@ -274,6 +313,32 @@ namespace StreamDeckManager
                     byte[] dec = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
                     txtPin.Text = Encoding.UTF8.GetString(dec);
                     chkSavePin.Checked = true;
+                }
+
+                using (var rk = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
+                {
+                    chkStartWithWin.Checked = rk != null && rk.GetValue(RunValName) != null;
+                }
+            }
+            catch { }
+        }
+
+        private void SetStartWithWindows(bool enabled)
+        {
+            try
+            {
+                using (var rk = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                {
+                    if (rk == null) return;
+                    if (enabled)
+                    {
+                        string exe = Application.ExecutablePath;
+                        rk.SetValue(RunValName, "\"" + exe + "\" \"" + repoRoot + "\" --minimized");
+                    }
+                    else
+                    {
+                        rk.DeleteValue(RunValName, false);
+                    }
                 }
             }
             catch { }
@@ -347,13 +412,56 @@ namespace StreamDeckManager
             base.OnFormClosing(e);
         }
 
+        private string ResolveNodeExecutable()
+        {
+            string[] fixedPaths = new[]
+            {
+                Path.Combine(repoRoot, "tools", "node", "node.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "nodejs", "node.exe")
+            };
+            foreach (string p in fixedPaths)
+            {
+                if (!string.IsNullOrEmpty(p) && File.Exists(p)) return p;
+            }
+            return "node";
+        }
+
+        private bool IsServerAlreadyRunning()
+        {
+            try
+            {
+                using (var wc = new WebClient())
+                {
+                    string r = wc.DownloadString("http://127.0.0.1:" + Port + "/api/health");
+                    return r.Contains("\"ok\":true");
+                }
+            }
+            catch { return false; }
+        }
+
         private void StartNodeServer()
         {
+            if (IsServerAlreadyRunning())
+            {
+                lblStatus.Text = "Connected to running Stream Deck Server on port " + Port;
+                lblStatus.ForeColor = Color.FromArgb(52, 211, 153);
+                AppendLog("Using already-running Stream Deck server on port " + Port);
+                return;
+            }
+            if (!File.Exists(Path.Combine(repoRoot, "server", "index.js")))
+            {
+                lblStatus.Text = "ERROR: server/index.js not found in " + repoRoot;
+                lblStatus.ForeColor = Color.FromArgb(248, 113, 113);
+                AppendLog("ERROR: Cannot locate server/index.js inside " + repoRoot);
+                return;
+            }
             try
             {
                 var psi = new ProcessStartInfo
                 {
-                    FileName = "node",
+                    FileName = ResolveNodeExecutable(),
                     Arguments = "server/index.js",
                     WorkingDirectory = repoRoot,
                     UseShellExecute = false,
@@ -361,16 +469,21 @@ namespace StreamDeckManager
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
                 };
-                serverProcess = Process.Start(psi);
+                serverProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                serverProcess.OutputDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) AppendLog(e.Data.Trim()); };
+                serverProcess.ErrorDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) AppendLog("ERR: " + e.Data.Trim()); };
+                serverProcess.Start();
+                serverProcess.BeginOutputReadLine();
+                serverProcess.BeginErrorReadLine();
                 lblStatus.Text = "Running on http://localhost:" + Port + " (USB + Wi-Fi ready)";
                 lblStatus.ForeColor = Color.FromArgb(52, 211, 153);
-                AppendLog("Server started on port " + Port);
+                AppendLog("Server started on port " + Port + " (root: " + repoRoot + ")");
             }
             catch (Exception ex)
             {
-                lblStatus.Text = "Failed to start Node.js server: " + ex.Message;
+                lblStatus.Text = "Node.js not found! Install from nodejs.org or run SETUP-AND-START.bat";
                 lblStatus.ForeColor = Color.FromArgb(248, 113, 113);
-                AppendLog("ERROR: " + ex.Message);
+                AppendLog("ERROR starting Node.js: " + ex.Message);
             }
         }
 
@@ -414,6 +527,23 @@ namespace StreamDeckManager
             {
                 using (var wc = new WebClient())
                 {
+                    try
+                    {
+                        string netJson = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/network");
+                        int uIdx = netJson.IndexOf("\"primaryUrl\":\"", StringComparison.Ordinal);
+                        if (uIdx != -1)
+                        {
+                            uIdx += 14;
+                            int uEnd = netJson.IndexOf("\"", uIdx, StringComparison.Ordinal);
+                            if (uEnd > uIdx)
+                            {
+                                string lanUrl = netJson.Substring(uIdx, uEnd - uIdx);
+                                lblStatus.Text = "Ready! Tablet Wi-Fi URL: " + lanUrl;
+                            }
+                        }
+                    }
+                    catch { }
+
                     string json = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/adb/status");
                     cmbDevices.Items.Clear();
                     int pos = 0;
@@ -425,14 +555,42 @@ namespace StreamDeckManager
                         string serial = json.Substring(pos, end - pos);
                         cmbDevices.Items.Add(serial + " | Android Tablet");
                     }
-                    if (cmbDevices.Items.Count > 0) cmbDevices.SelectedIndex = 0;
-                    AppendLog("ADB status checked (" + cmbDevices.Items.Count + " device(s))");
+                    if (cmbDevices.Items.Count > 0)
+                    {
+                        cmbDevices.SelectedIndex = 0;
+                        AppendLog("Tablet detected! (" + cmbDevices.Items.Count + " device(s))");
+                    }
+                    else
+                    {
+                        if (json.Contains("\"available\":false"))
+                        {
+                            AppendLog("ADB not found. Run SETUP-AND-START.bat to download adb.exe.");
+                        }
+                        else
+                        {
+                            string diag = ExtractJsonField(json, "diagnostic");
+                            if (!string.IsNullOrEmpty(diag))
+                                AppendLog("USB Diagnostic: " + diag);
+                            else
+                                AppendLog("No USB tablet detected yet. Check: 1) Data USB cable, 2) Tablet notification -> File Transfer (MTP), 3) Samsung USB Driver, or open the Wi-Fi URL above in tablet Chrome.");
+                        }
+                    }
                 }
             }
             catch (Exception ex)
             {
-                AppendLog("ADB check pending: " + ex.Message);
+                AppendLog("Waiting for server: " + ex.Message);
             }
+        }
+
+        private static string ExtractJsonField(string json, string field)
+        {
+            string key = "\"" + field + "\":\"";
+            int idx = json.IndexOf(key, StringComparison.Ordinal);
+            if (idx == -1) return "";
+            idx += key.Length;
+            int end = json.IndexOf("\"", idx, StringComparison.Ordinal);
+            return end > idx ? json.Substring(idx, end - idx).Replace("\\\"", "\"") : "";
         }
 
         private async Task PostAdb(string path, string jsonBody)
@@ -464,19 +622,44 @@ namespace StreamDeckManager
             return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
         }
 
+        private static string FindRepoRoot(string candidate)
+        {
+            string[] checks = new[]
+            {
+                candidate,
+                Directory.GetCurrentDirectory(),
+                AppDomain.CurrentDomain.BaseDirectory,
+                Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..")),
+                Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."))
+            };
+            foreach (string dir in checks)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "server", "index.js")))
+                        return dir;
+                }
+                catch { }
+            }
+            return candidate;
+        }
+
         [STAThread]
         public static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            string root = Directory.GetCurrentDirectory();
+            string argDir = "";
             bool forceAuto = false;
+            bool startMin = false;
             foreach (string a in args)
             {
                 if (a == "--auto-launch") forceAuto = true;
-                else if (Directory.Exists(a)) root = a;
+                else if (a == "--minimized") startMin = true;
+                else if (Directory.Exists(a)) argDir = a;
             }
-            Application.Run(new MainForm(root, forceAuto));
+            string root = FindRepoRoot(argDir);
+            Application.Run(new MainForm(root, forceAuto, startMin));
         }
     }
 }

@@ -161,15 +161,29 @@ body.theme-slate .top-bar {
   -webkit-box-flex: 0;
   -webkit-flex: 0 0 auto;
   flex: 0 0 auto;
-  padding: 7px 14px;
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 6px 13px;
   margin-right: 6px;
   border: 1px solid #1f2633;
-  border-radius: 8px;
+  border-radius: 9px;
   background-color: #0b0d12;
   color: #94a3b8;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.tab-icon {
+  display: -webkit-inline-box;
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  margin-right: 6px;
+  line-height: 1;
 }
 
 body.theme-slate .page-tab {
@@ -232,9 +246,9 @@ body.theme-slate .page-tab {
   position: relative;
   width: 100%;
   height: 100%;
-  border-radius: 14px;
-  border: 2px solid #222938;
-  background-color: #0b0d12;
+  border-radius: 16px;
+  border: 1.5px solid #222938;
+  background-color: #090c12;
   color: #f8fafc;
   display: -webkit-box;
   display: -webkit-flex;
@@ -249,7 +263,7 @@ body.theme-slate .page-tab {
   -webkit-box-pack: center;
   -webkit-justify-content: center;
   justify-content: center;
-  padding: 6px;
+  padding: 8px 6px;
   cursor: pointer;
   overflow: hidden;
 }
@@ -321,21 +335,35 @@ body:not(.low-power) .deck-tile.is-pressed {
   background-color: #64748b;
 }
 
-.tile-icon {
+.tile-icon-pill {
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-box-pack: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
   margin-bottom: 6px;
+}
+
+.tile-icon {
   line-height: 1;
 }
 
 .tile-icon svg {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
 }
 
 .tile-img {
   width: 34px;
   height: 34px;
   object-fit: contain;
-  margin-bottom: 5px;
   border-radius: 6px;
 }
 
@@ -348,9 +376,13 @@ body:not(.low-power) .deck-tile.is-pressed {
 }
 
 .tile-sub {
-  font-size: 12px;
+  font-size: 11px;
   color: #94a3b8;
   margin-bottom: 2px;
+  max-width: 94%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tile-label {

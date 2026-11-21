@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -39,6 +40,7 @@ function createApp(opts = {}) {
   const validTokens = new Set();
 
   let currentVolume = { volume: 65, muted: false };
+  let currentMediaInfo = { title: '', artist: '', app: '' };
   let lastAutoSwitchedPageId = null;
 
   // Sync OBS config from loaded deck
@@ -107,18 +109,29 @@ function createApp(opts = {}) {
       stats: getSystemStats(),
       volume: currentVolume.volume,
       muted: currentVolume.muted,
+      mediaInfo: currentMediaInfo,
       obs: obs.getState(),
       toggleStates: store.toggleStates,
       ...(forEditor ? { logs: executor.logs.slice(0, 30) } : {}),
     };
   }
 
-  // Periodic lightweight stats push (only when awake clients are connected — saves tablet radio/CPU energy)
-  const statsTimer = setInterval(() => {
+  // Periodic lightweight stats + Now Playing push (only when awake clients are connected — saves tablet radio/CPU energy)
+  const statsTimer = setInterval(async () => {
     const awakeClients = Array.from(wss.clients).filter((c) => !c.dimmed);
     if (awakeClients.length === 0) return;
     const stats = getSystemStats();
-    wss.broadcast({ type: 'stats', stats }, (c) => !c.dimmed);
+    try {
+      const m = await bridge.getMediaInfo();
+      if (m && m.ok) {
+        currentMediaInfo = {
+          title: m.title || '',
+          artist: m.artist || '',
+          app: m.app || '',
+        };
+      }
+    } catch (_) {}
+    wss.broadcast({ type: 'stats', stats, mediaInfo: currentMediaInfo }, (c) => !c.dimmed);
   }, 3000);
   if (statsTimer.unref) statsTimer.unref();
 
@@ -273,13 +286,61 @@ function createApp(opts = {}) {
     broadcastClients();
   });
 
-  function readJsonBody(req) {
+  const DEFAULT_RELEASE_APK_URL = 'https://github.com/Not-MTN/Stream-Deck/releases/latest/download/TabStreamDeck.apk';
+
+function downloadHttpsToFile(urlStr, destPath, redirectsLeft = 6) {
+  return new Promise((resolve, reject) => {
+    const mod = urlStr.startsWith('https:') ? https : http;
+    const req = mod.get(urlStr, { headers: { 'User-Agent': 'TabStreamDeck-PC/1.1.0' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) return reject(new Error('Too many redirects'));
+        const nextUrl = new URL(res.headers.location, urlStr).toString();
+        return downloadHttpsToFile(nextUrl, destPath, redirectsLeft - 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode} downloading APK`));
+      }
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      const tmpPath = `${destPath}.tmp`;
+      const out = fs.createWriteStream(tmpPath);
+      res.pipe(out);
+      out.on('finish', () => {
+        out.close(() => {
+          try {
+            const stat = fs.statSync(tmpPath);
+            const fd = fs.openSync(tmpPath, 'r');
+            const magic = Buffer.alloc(2);
+            fs.readSync(fd, magic, 0, 2, 0);
+            fs.closeSync(fd);
+            if (stat.size < 50000 || magic.toString('ascii') !== 'PK') {
+              fs.unlinkSync(tmpPath);
+              return reject(new Error('Downloaded file is not a valid APK'));
+            }
+            fs.renameSync(tmpPath, destPath);
+            resolve({ ok: true, path: destPath, sizeKB: Math.round(stat.size / 1024) });
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+      out.on('error', reject);
+    });
+    req.setTimeout(30000, () => {
+      req.destroy(new Error('Download timed out'));
+    });
+    req.on('error', reject);
+  });
+}
+
+function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
       let body = '';
       let size = 0;
       req.on('data', (chunk) => {
         size += chunk.length;
-        if (size > 2 * 1024 * 1024) {
+        if (size > maxBytes) {
           reject(new Error('Body too large'));
           req.destroy();
           return;
@@ -484,6 +545,17 @@ function createApp(opts = {}) {
           return sendJson(res, 200, { ok: true, url });
         }
 
+        if (req.method === 'GET' && pathname === '/api/sounds') {
+          return sendJson(res, 200, { sounds: store.listCustomSounds() });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/sounds') {
+          const body = await readJsonBody(req);
+          const saved = store.saveCustomSound(body.dataUrl, body.name || 'sfx');
+          if (!saved) return sendJson(res, 400, { ok: false, error: 'Unsupported audio format (use MP3/WAV/OGG/M4A)' });
+          return sendJson(res, 200, { ok: true, ...saved });
+        }
+
         if (req.method === 'POST' && pathname === '/api/trigger') {
           const body = await readJsonBody(req);
           if (!body.fromEditor && !isAuthorized(req, body.pin || body.token)) {
@@ -571,6 +643,17 @@ function createApp(opts = {}) {
           });
         }
 
+        if (req.method === 'POST' && pathname === '/api/apk/fetch-release') {
+          const destPath = path.resolve(__dirname, '..', 'downloads', 'TabStreamDeck.apk');
+          const result = await downloadHttpsToFile(DEFAULT_RELEASE_APK_URL, destPath);
+          return sendJson(res, 200, {
+            ok: true,
+            filename: 'TabStreamDeck.apk',
+            sizeKB: result.sizeKB,
+            message: `Downloaded TabStreamDeck.apk (${result.sizeKB} KB) to PC`,
+          });
+        }
+
         if (req.method === 'POST' && pathname === '/api/adb/install') {
           const body = await readJsonBody(req);
           const result = await adb.installApk(body.serial || '');
@@ -612,7 +695,7 @@ function createApp(opts = {}) {
       const apk = findApkFile();
       if (!apk.exists) {
         res.writeHead(404, { 'Content-Type': 'text/plain' });
-        res.end('TabStreamDeck.apk not found yet. Run build-android-apk.bat on PC or use the web app at /');
+        res.end('TabStreamDeck.apk not found yet. Click "Download APK to PC" in the Editor or run build-android-apk.bat.');
         return;
       }
       const stat = fs.statSync(apk.path);
@@ -620,9 +703,34 @@ function createApp(opts = {}) {
         'Content-Type': 'application/vnd.android.package-archive',
         'Content-Disposition': 'attachment; filename="TabStreamDeck.apk"',
         'Content-Length': stat.size,
-        'Cache-Control': 'no-cache',
+        'Accept-Ranges': 'none',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store, no-cache',
       });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
       fs.createReadStream(apk.path).pipe(res);
+      return;
+    }
+
+    if (pathname.startsWith('/sounds/')) {
+      const soundPath = store.getSoundFilePath(pathname.replace('/sounds/', ''));
+      if (!soundPath) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Sound not found');
+        return;
+      }
+      const stat = fs.statSync(soundPath);
+      const ext = path.extname(soundPath).toLowerCase();
+      const mime = ext === '.mp3' ? 'audio/mpeg' : ext === '.ogg' ? 'audio/ogg' : ext === '.m4a' ? 'audio/mp4' : ext === '.webm' ? 'audio/webm' : 'audio/wav';
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': stat.size,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      fs.createReadStream(soundPath).pipe(res);
       return;
     }
 

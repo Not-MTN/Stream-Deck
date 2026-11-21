@@ -4,6 +4,13 @@ Turn your older tablet (such as a **Samsung Galaxy Tab S2**) into a fast, zero-b
 
 ---
 
+## Download Tagged Releases (`v1.1.0`)
+Download ready-to-run builds from **[GitHub Releases](https://github.com/Not-MTN/Stream-Deck/releases)**:
+- **Windows PC (`v1.1.0`):** Download **`StreamDeck-Windows.zip`** (or standalone **`StreamDeckManager.exe`**), extract it, install Node.js v18+, and double-click `windows-app\StreamDeckManager.exe` or `start-windows.bat`.
+- **Android Tab S2 (`v1.1.0`, Android 5.0+):** Download **`TabStreamDeck.apk`**, place it in `downloads\TabStreamDeck.apk` on your PC, and either click **Install APK to Tablet (USB)** inside the PC Editor or open `http://<PC-IP>:8420/download` on the tablet to install over local HTTP without SSL errors.
+
+---
+
 ## Why It Runs Fast on an Old Samsung Tab S2
 - **Zero-framework tablet UI (`< 50 KB`)**: Pure ES5 JavaScript + legacy Flexbox rows + inline SVG icons. No React/Vue/Vite overhead, works smoothly even on Android 5.0–7.0 Chrome or Samsung Internet.
 - **AMOLED Pure Black + Low-Power Mode**: `#000000` background saves battery on the Tab S2 Super AMOLED display, disables heavy animations/shadows, and includes an optional **OLED Dimmer / Screensaver**.

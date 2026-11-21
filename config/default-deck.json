@@ -11,6 +11,7 @@
     "hapticFeedback": true,
     "soundFeedback": false,
     "screensaverMinutes": 0,
+    "autoSwitchEnabled": false,
     "obs": {
       "enabled": false,
       "url": "ws://127.0.0.1:4455",
@@ -80,22 +81,23 @@
           "config": { "action": "vol_up" }
         },
         {
-          "id": "btn-copy",
+          "id": "btn-to-spotify",
           "slot": 6,
-          "label": "Copy",
-          "icon": "copy",
-          "color": "#0ea5e9",
-          "type": "hotkey",
-          "config": { "keys": "Ctrl+C" }
+          "label": "Spotify",
+          "icon": "spotify",
+          "color": "#1db954",
+          "type": "nav_page",
+          "config": { "pageId": "spotify" },
+          "holdAction": { "type": "spotify", "config": { "action": "open" } }
         },
         {
-          "id": "btn-paste",
+          "id": "btn-to-apps",
           "slot": 7,
-          "label": "Paste",
-          "icon": "clipboard",
-          "color": "#0ea5e9",
-          "type": "hotkey",
-          "config": { "keys": "Ctrl+V" }
+          "label": "Quick Apps",
+          "icon": "grid",
+          "color": "#8b5cf6",
+          "type": "nav_page",
+          "config": { "pageId": "apps" }
         },
         {
           "id": "btn-snip",
@@ -122,24 +124,25 @@
           "icon": "lock",
           "color": "#f43f5e",
           "type": "system",
-          "config": { "action": "lock" }
+          "config": { "action": "lock" },
+          "holdAction": { "type": "system", "config": { "action": "lock_and_dim" } }
         },
         {
-          "id": "btn-to-apps",
+          "id": "btn-to-obs",
           "slot": 11,
-          "label": "Apps & Web",
-          "icon": "grid",
-          "color": "#8b5cf6",
+          "label": "OBS & Calls",
+          "icon": "video",
+          "color": "#a855f7",
           "type": "nav_page",
-          "config": { "pageId": "apps" }
+          "config": { "pageId": "obs" }
         }
       ]
     },
     {
       "id": "apps",
-      "name": "Apps & Web",
+      "name": "Quick Apps",
       "icon": "grid",
-      "cols": 4,
+      "cols": 5,
       "rows": 3,
       "buttons": [
         {
@@ -152,71 +155,54 @@
           "config": { "pageId": "home" }
         },
         {
-          "id": "btn-explorer",
+          "id": "btn-app-spotify",
           "slot": 1,
-          "label": "Explorer",
-          "icon": "folder",
-          "color": "#eab308",
-          "type": "hotkey",
-          "config": { "keys": "Win+E" }
+          "label": "Spotify",
+          "icon": "spotify",
+          "color": "#1db954",
+          "type": "spotify",
+          "config": { "action": "open" },
+          "holdAction": { "type": "nav_page", "config": { "pageId": "spotify" } }
         },
         {
-          "id": "btn-calc",
+          "id": "btn-app-discord",
           "slot": 2,
-          "label": "Calculator",
-          "icon": "hash",
-          "color": "#3b82f6",
+          "label": "Discord",
+          "icon": "discord",
+          "color": "#5865f2",
           "type": "launch",
-          "config": { "target": "calc.exe", "args": "" }
+          "config": { "target": "discord", "args": "" }
         },
         {
-          "id": "btn-notepad",
+          "id": "btn-app-telegram",
           "slot": 3,
-          "label": "Notepad",
-          "icon": "file_text",
-          "color": "#06b6d4",
+          "label": "Telegram",
+          "icon": "telegram",
+          "color": "#229ed9",
           "type": "launch",
-          "config": { "target": "notepad.exe", "args": "" }
+          "config": { "target": "telegram", "args": "" }
         },
         {
-          "id": "btn-taskmgr",
+          "id": "btn-app-steam",
           "slot": 4,
-          "label": "Task Mgr",
-          "icon": "activity",
-          "color": "#ef4444",
-          "type": "system",
-          "config": { "action": "task_manager" }
+          "label": "Steam",
+          "icon": "steam",
+          "color": "#66c0f4",
+          "type": "launch",
+          "config": { "target": "steam", "args": "" }
         },
         {
-          "id": "btn-desk-l",
+          "id": "btn-app-chrome",
           "slot": 5,
-          "label": "Desktop ◀",
-          "icon": "chevron_left",
-          "color": "#6366f1",
-          "type": "system",
-          "config": { "action": "desktop_left" }
-        },
-        {
-          "id": "btn-desk-r",
-          "slot": 6,
-          "label": "Desktop ▶",
-          "icon": "chevron_right",
-          "color": "#6366f1",
-          "type": "system",
-          "config": { "action": "desktop_right" }
-        },
-        {
-          "id": "btn-minall",
-          "slot": 7,
-          "label": "Show Desktop",
-          "icon": "monitor",
-          "color": "#0ea5e9",
-          "type": "system",
-          "config": { "action": "minimize_all" }
+          "label": "Chrome",
+          "icon": "chrome",
+          "color": "#f59e0b",
+          "type": "launch",
+          "config": { "target": "chrome", "args": "" }
         },
         {
           "id": "btn-yt",
-          "slot": 8,
+          "slot": 6,
           "label": "YouTube",
           "icon": "youtube",
           "color": "#ef4444",
@@ -224,17 +210,62 @@
           "config": { "url": "https://www.youtube.com" }
         },
         {
-          "id": "btn-pomodoro",
+          "id": "btn-app-twitch",
+          "slot": 7,
+          "label": "Twitch",
+          "icon": "twitch",
+          "color": "#9146ff",
+          "type": "open_url",
+          "config": { "url": "https://www.twitch.tv" }
+        },
+        {
+          "id": "btn-app-vscode",
+          "slot": 8,
+          "label": "VS Code",
+          "icon": "code",
+          "color": "#3b82f6",
+          "type": "launch",
+          "config": { "target": "code", "args": "" }
+        },
+        {
+          "id": "btn-explorer",
           "slot": 9,
-          "label": "Focus 25m",
-          "icon": "timer",
-          "color": "#f97316",
-          "type": "timer",
-          "config": { "mode": "countdown", "seconds": 1500 }
+          "label": "Explorer",
+          "icon": "folder",
+          "color": "#eab308",
+          "type": "hotkey",
+          "config": { "keys": "Win+E" }
+        },
+        {
+          "id": "btn-taskmgr",
+          "slot": 10,
+          "label": "Task Mgr",
+          "icon": "activity",
+          "color": "#ef4444",
+          "type": "system",
+          "config": { "action": "task_manager" }
+        },
+        {
+          "id": "btn-calc",
+          "slot": 11,
+          "label": "Calculator",
+          "icon": "hash",
+          "color": "#38bdf8",
+          "type": "launch",
+          "config": { "target": "calc.exe", "args": "" }
+        },
+        {
+          "id": "btn-app-term",
+          "slot": 12,
+          "label": "Terminal",
+          "icon": "terminal",
+          "color": "#10b981",
+          "type": "launch",
+          "config": { "target": "wt.exe", "args": "" }
         },
         {
           "id": "btn-clock",
-          "slot": 10,
+          "slot": 13,
           "label": "Clock",
           "icon": "clock",
           "color": "#14b8a6",
@@ -242,13 +273,131 @@
           "config": { "widget": "clock" }
         },
         {
-          "id": "btn-to-obs",
-          "slot": 11,
-          "label": "OBS & Calls",
-          "icon": "video",
-          "color": "#a855f7",
+          "id": "btn-minall",
+          "slot": 14,
+          "label": "Desktop",
+          "icon": "monitor",
+          "color": "#0ea5e9",
+          "type": "system",
+          "config": { "action": "minimize_all" }
+        }
+      ]
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "icon": "spotify",
+      "cols": 4,
+      "rows": 3,
+      "autoSwitchMatch": "Spotify",
+      "buttons": [
+        {
+          "id": "btn-sp-home",
+          "slot": 0,
+          "label": "Home",
+          "icon": "arrow_left",
+          "color": "#64748b",
           "type": "nav_page",
-          "config": { "pageId": "obs" }
+          "config": { "pageId": "home" }
+        },
+        {
+          "id": "btn-sp-open",
+          "slot": 1,
+          "label": "Open Spotify",
+          "icon": "spotify",
+          "color": "#1db954",
+          "type": "spotify",
+          "config": { "action": "open" }
+        },
+        {
+          "id": "btn-sp-play",
+          "slot": 2,
+          "label": "Play / Pause",
+          "icon": "play_pause",
+          "color": "#1db954",
+          "type": "spotify",
+          "config": { "action": "play_pause" }
+        },
+        {
+          "id": "btn-sp-like",
+          "slot": 3,
+          "label": "Like Song",
+          "icon": "heart",
+          "color": "#ec4899",
+          "type": "spotify",
+          "config": { "action": "like" }
+        },
+        {
+          "id": "btn-sp-prev",
+          "slot": 4,
+          "label": "Previous",
+          "icon": "skip_back",
+          "color": "#3b82f6",
+          "type": "spotify",
+          "config": { "action": "prev" }
+        },
+        {
+          "id": "btn-sp-next",
+          "slot": 5,
+          "label": "Next",
+          "icon": "skip_forward",
+          "color": "#3b82f6",
+          "type": "spotify",
+          "config": { "action": "next" }
+        },
+        {
+          "id": "btn-sp-shuffle",
+          "slot": 6,
+          "label": "Shuffle",
+          "icon": "shuffle",
+          "color": "#10b981",
+          "type": "spotify",
+          "config": { "action": "shuffle" }
+        },
+        {
+          "id": "btn-sp-repeat",
+          "slot": 7,
+          "label": "Repeat",
+          "icon": "repeat",
+          "color": "#14b8a6",
+          "type": "spotify",
+          "config": { "action": "repeat" }
+        },
+        {
+          "id": "btn-sp-voldown",
+          "slot": 8,
+          "label": "Spotify Vol -",
+          "icon": "volume_down",
+          "color": "#6366f1",
+          "type": "spotify",
+          "config": { "action": "vol_down" }
+        },
+        {
+          "id": "btn-sp-volup",
+          "slot": 9,
+          "label": "Spotify Vol +",
+          "icon": "volume_up",
+          "color": "#6366f1",
+          "type": "spotify",
+          "config": { "action": "vol_up" }
+        },
+        {
+          "id": "btn-sp-seekb",
+          "slot": 10,
+          "label": "Seek -15s",
+          "icon": "rotate_ccw",
+          "color": "#f59e0b",
+          "type": "spotify",
+          "config": { "action": "seek_back" }
+        },
+        {
+          "id": "btn-sp-seekf",
+          "slot": 11,
+          "label": "Seek +15s",
+          "icon": "rotate_cw",
+          "color": "#f59e0b",
+          "type": "spotify",
+          "config": { "action": "seek_fwd" }
         }
       ]
     },
@@ -307,9 +456,9 @@
         {
           "id": "btn-call-mute",
           "slot": 5,
-          "label": "Call Mute",
+          "label": "Discord Mute",
           "icon": "mic",
-          "color": "#10b981",
+          "color": "#5865f2",
           "type": "toggle",
           "config": {
             "activeLabel": "Mic Muted",
@@ -320,13 +469,13 @@
           }
         },
         {
-          "id": "btn-cam-toggle",
+          "id": "btn-discord-deafen",
           "slot": 6,
-          "label": "Toggle Cam",
-          "icon": "video",
-          "color": "#3b82f6",
+          "label": "Deafen",
+          "icon": "headphones",
+          "color": "#5865f2",
           "type": "hotkey",
-          "config": { "keys": "Ctrl+Shift+O" }
+          "config": { "keys": "Ctrl+Shift+D" }
         },
         {
           "id": "btn-scene-1",

@@ -84,7 +84,7 @@
           </div>
         </div>
 
-        <div class="canvas-hint">Tip: Click any tile to edit · Drag tiles to rearrange or swap · Changes sync instantly to your Tab S2</div>
+        <div class="canvas-hint">Tip: Click any tile to edit · Drag tiles to swap · Drop MP3/WAV audio, PNG/JPG icons, or website URLs onto any slot</div>
         <div id="editor-grid" class="editor-grid"></div>
 
         <!-- Live Execution Log -->
@@ -110,6 +110,54 @@
               <button class="btn-mini" id="btn-dup-btn" type="button">Clone</button>
               <button class="btn-mini btn-danger-ghost" id="btn-del-btn" type="button">Delete</button>
             </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="inp-quick-preset">1-Click Shortcut Preset (Any Link, App, Folder, or SFX)</label>
+            <select id="inp-quick-preset" class="input">
+              <option value="">-- Pick a ready-made shortcut (optional) --</option>
+              <optgroup label="Links &amp; Websites">
+                <option value="url_custom">Website Link (Custom URL)</option>
+                <option value="url_youtube">YouTube</option>
+                <option value="url_twitch">Twitch</option>
+                <option value="url_netflix">Netflix</option>
+                <option value="url_chatgpt">ChatGPT</option>
+                <option value="url_gmail">Gmail</option>
+                <option value="url_github">GitHub</option>
+              </optgroup>
+              <optgroup label="Popular Apps">
+                <option value="app_spotify">Spotify</option>
+                <option value="app_discord">Discord</option>
+                <option value="app_telegram">Telegram</option>
+                <option value="app_steam">Steam</option>
+                <option value="app_chrome">Google Chrome</option>
+                <option value="app_vscode">VS Code</option>
+                <option value="app_obs">OBS Studio</option>
+                <option value="app_vlc">VLC Player</option>
+              </optgroup>
+              <optgroup label="Windows Folders">
+                <option value="dir_downloads">Downloads Folder</option>
+                <option value="dir_documents">Documents Folder</option>
+                <option value="dir_pictures">Pictures Folder</option>
+              </optgroup>
+              <optgroup label="Sound Effects (SFX)">
+                <option value="sfx_airhorn">SFX: Airhorn</option>
+                <option value="sfx_laser">SFX: Laser</option>
+                <option value="sfx_powerup">SFX: Power-Up</option>
+                <option value="sfx_success">SFX: Success Ding</option>
+                <option value="sfx_buzz">SFX: Buzzer</option>
+                <option value="sfx_custom">Upload Custom MP3 / WAV Sound Effect</option>
+              </optgroup>
+              <optgroup label="Spotify &amp; App Audio">
+                <option value="sp_play">Spotify: Play / Pause</option>
+                <option value="sp_next">Spotify: Next Song</option>
+                <option value="sp_like">Spotify: Like Song</option>
+                <option value="wid_now_playing">Widget: Live Now Playing</option>
+                <option value="appvol_spotify_up">App Vol: Spotify +10%</option>
+                <option value="appvol_spotify_down">App Vol: Spotify -10%</option>
+                <option value="appvol_discord_mute">App Vol: Mute Discord</option>
+              </optgroup>
+            </select>
           </div>
 
           <div class="field">
@@ -140,6 +188,8 @@
             <select id="inp-type" class="input">
               <option value="hotkey">Keyboard Shortcut (Hotkey)</option>
               <option value="media">Media & Audio Key</option>
+              <option value="app_volume">Per-App Volume (Spotify / Discord / Chrome)</option>
+              <option value="spotify">Spotify Control</option>
               <option value="volume_set">Set Exact PC Volume %</option>
               <option value="launch">Launch App / File / URI</option>
               <option value="open_url">Open Website URL</option>
@@ -154,7 +204,7 @@
               <option value="sound">Soundboard / Alert Chime</option>
               <option value="nav_page">Switch Deck Page / Folder</option>
               <option value="timer">Timer / Pomodoro / Stopwatch</option>
-              <option value="widget">Live System Widget (CPU/RAM/Clock)</option>
+              <option value="widget">Live System Widget (CPU / Clock / Now Playing)</option>
             </select>
           </div>
 
@@ -166,6 +216,7 @@
               <option value="">None (0ms instant tap)</option>
               <option value="hotkey">Hold: Keyboard Shortcut</option>
               <option value="media">Hold: Media Key</option>
+              <option value="spotify">Hold: Spotify Control</option>
               <option value="launch">Hold: Launch App / URI</option>
               <option value="open_url">Hold: Open URL</option>
               <option value="system">Hold: Windows System Action</option>
@@ -286,6 +337,7 @@
           <div class="row-gap" style="margin-top:10px; flex-wrap:wrap;">
             <button class="btn" id="btn-adb-reverse" type="button">Setup USB Cable Tunnel</button>
             <button class="btn" id="btn-adb-wifi-enable" type="button">Enable Wi-Fi ADB</button>
+            <button class="btn" id="btn-apk-fetch" type="button">Download APK v1.1.0 to PC</button>
             <button class="btn" id="btn-adb-install" type="button">Push &amp; Install APK via USB</button>
           </div>
 

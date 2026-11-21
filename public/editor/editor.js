@@ -191,24 +191,153 @@
         el.classList.remove('is-dragover');
       };
 
-      el.ondrop = (e) => {
+      el.ondrop = async (e) => {
         e.preventDefault();
         el.classList.remove('is-dragover');
         const fromSlot = appState.dragSourceSlot;
         appState.dragSourceSlot = null;
-        if (fromSlot === null || fromSlot === slot) return;
 
-        const srcBtn = page.buttons.find((b) => b.slot === fromSlot);
-        const dstBtn = page.buttons.find((b) => b.slot === slot);
-        if (!srcBtn) return;
+        // 1. Internal slot-to-slot reorder
+        if (fromSlot !== null) {
+          if (fromSlot === slot) return;
+          const srcBtn = page.buttons.find((b) => b.slot === fromSlot);
+          const dstBtn = page.buttons.find((b) => b.slot === slot);
+          if (!srcBtn) return;
+          srcBtn.slot = slot;
+          if (dstBtn) dstBtn.slot = fromSlot;
+          appState.selectedSlot = slot;
+          scheduleSave();
+          renderGrid();
+          renderInspector();
+          return;
+        }
 
-        srcBtn.slot = slot;
-        if (dstBtn) dstBtn.slot = fromSlot;
+        // 2. External File Drop (audio, image, or app shortcut)
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length > 0) {
+          const f = files[0];
+          const fname = f.name || '';
+          const lower = fname.toLowerCase();
+          const cleanName = fname.replace(/\.[^.]+$/, '').slice(0, 20) || 'Shortcut';
 
-        appState.selectedSlot = slot;
-        scheduleSave();
-        renderGrid();
-        renderInspector();
+          if (/\.(mp3|wav|ogg|m4a)$/.test(lower)) {
+            const reader = new FileReader();
+            reader.onload = async () => {
+              const res = await api('POST', '/api/sounds', { dataUrl: reader.result, name: fname });
+              if (res && res.ok && res.url) {
+                const newBtn = {
+                  id: `btn-${Date.now().toString(36)}-${slot}`,
+                  slot,
+                  label: cleanName,
+                  icon: 'music',
+                  color: '#8b5cf6',
+                  type: 'sound',
+                  config: { target: 'both', tone: 'chime', url: res.url },
+                };
+                page.buttons = page.buttons.filter((b) => b.slot !== slot);
+                page.buttons.push(newBtn);
+                appState.selectedSlot = slot;
+                scheduleSave();
+                renderGrid();
+                renderInspector();
+                showToast(`Added Soundboard: ${cleanName}`);
+              } else {
+                showToast((res && res.error) || 'Audio upload failed');
+              }
+            };
+            reader.readAsDataURL(f);
+            return;
+          }
+
+          if (/\.(png|jpg|jpeg|webp|gif|svg)$/.test(lower)) {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const img = new Image();
+              img.onload = async () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 96;
+                canvas.height = 96;
+                const ctx = canvas.getContext('2d');
+                const scale = Math.min(96 / img.width, 96 / img.height);
+                const w = img.width * scale;
+                const h = img.height * scale;
+                ctx.drawImage(img, (96 - w) / 2, (96 - h) / 2, w, h);
+                const res = await api('POST', '/api/icons', { dataUrl: canvas.toDataURL('image/png'), name: fname });
+                if (res && res.ok && res.url) {
+                  let targetBtn = page.buttons.find((b) => b.slot === slot);
+                  if (!targetBtn) {
+                    targetBtn = {
+                      id: `btn-${Date.now().toString(36)}-${slot}`,
+                      slot,
+                      label: cleanName,
+                      icon: 'zap',
+                      color: '#3b82f6',
+                      type: 'hotkey',
+                      config: { keys: 'Ctrl+C' },
+                    };
+                    page.buttons.push(targetBtn);
+                  }
+                  targetBtn.image = res.url;
+                  appState.selectedSlot = slot;
+                  scheduleSave();
+                  renderGrid();
+                  renderInspector();
+                  showToast('Custom icon applied!');
+                }
+              };
+              img.src = reader.result;
+            };
+            reader.readAsDataURL(f);
+            return;
+          }
+
+          if (/\.(exe|lnk|bat|cmd|url)$/.test(lower)) {
+            const newBtn = {
+              id: `btn-${Date.now().toString(36)}-${slot}`,
+              slot,
+              label: cleanName,
+              icon: 'terminal',
+              color: '#3b82f6',
+              type: 'launch',
+              config: { target: cleanName.toLowerCase(), args: '' },
+            };
+            page.buttons = page.buttons.filter((b) => b.slot !== slot);
+            page.buttons.push(newBtn);
+            appState.selectedSlot = slot;
+            scheduleSave();
+            renderGrid();
+            renderInspector();
+            showToast(`Added shortcut "${cleanName}" — verify app command or path`);
+            return;
+          }
+        }
+
+        // 3. External URL / Link Drop from browser address bar or bookmarks
+        const rawUrl = (e.dataTransfer && (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'))) || '';
+        const trimmedUrl = rawUrl.trim().split('\n')[0].trim();
+        if (/^https?:\/\/\S+/i.test(trimmedUrl)) {
+          let hostLabel = 'Website';
+          try {
+            hostLabel = new URL(trimmedUrl).hostname.replace(/^www\./, '').split('.')[0];
+            hostLabel = hostLabel.charAt(0).toUpperCase() + hostLabel.slice(1);
+          } catch {}
+          const newBtn = {
+            id: `btn-${Date.now().toString(36)}-${slot}`,
+            slot,
+            label: hostLabel.slice(0, 18),
+            icon: 'globe',
+            color: '#0ea5e9',
+            type: 'open_url',
+            config: { url: trimmedUrl },
+          };
+          page.buttons = page.buttons.filter((b) => b.slot !== slot);
+          page.buttons.push(newBtn);
+          appState.selectedSlot = slot;
+          scheduleSave();
+          renderGrid();
+          renderInspector();
+          showToast(`Added Link: ${hostLabel}`);
+        }
       };
     });
   }
@@ -329,17 +458,140 @@
         $('cfg-vol-lbl').textContent = `${cfg.volume}%`;
         scheduleSave();
       };
-    } else if (btn.type === 'launch') {
+    } else if (btn.type === 'app_volume') {
+      const quickVolApps = [
+        { label: 'Spotify', proc: 'spotify' },
+        { label: 'Discord', proc: 'discord' },
+        { label: 'Chrome', proc: 'chrome' },
+        { label: 'OBS', proc: 'obs64' },
+        { label: 'VLC', proc: 'vlc' },
+      ];
+      const actVal = cfg.action || 'up';
+      const numVal = typeof cfg.value === 'number' ? cfg.value : 50;
       area.innerHTML = `
-        <label class="field-label">Application Path, Command, or URI</label>
+        <label class="field-label">1-Click App</label>
+        <div class="row-gap" style="flex-wrap:wrap;margin-bottom:8px;">
+          ${quickVolApps.map((a) => `<button type="button" class="btn-mini quick-av-btn" data-proc="${a.proc}">${a.label}</button>`).join('')}
+        </div>
+        <label class="field-label">App Process Name (without .exe)</label>
+        <input id="cfg-av-proc" class="input" type="text" value="${escapeHtml(cfg.processName || 'spotify')}" placeholder="spotify, discord, chrome, obs64">
+        <label class="field-label" style="margin-top:8px;">Volume Action</label>
+        <select id="cfg-av-act" class="input">
+          <option value="up">Volume +10%</option>
+          <option value="down">Volume -10%</option>
+          <option value="mute">Toggle App Mute</option>
+          <option value="set">Set Exact App Volume %</option>
+        </select>
+        <div id="cfg-av-set-wrap" style="margin-top:8px;display:${actVal === 'set' ? 'block' : 'none'};">
+          <label class="field-label">Target App Volume: <strong id="cfg-av-lbl">${numVal}%</strong></label>
+          <input id="cfg-av-val" type="range" min="0" max="100" value="${numVal}" style="width:100%;">
+        </div>
+      `;
+      area.querySelectorAll('.quick-av-btn').forEach((el) => {
+        el.onclick = () => {
+          cfg.processName = el.getAttribute('data-proc');
+          $('cfg-av-proc').value = cfg.processName;
+          scheduleSave();
+        };
+      });
+      bindInput('cfg-av-proc', 'processName');
+      $('cfg-av-act').value = actVal;
+      $('cfg-av-act').onchange = () => {
+        cfg.action = $('cfg-av-act').value;
+        $('cfg-av-set-wrap').style.display = cfg.action === 'set' ? 'block' : 'none';
+        scheduleSave();
+      };
+      $('cfg-av-val').oninput = () => {
+        cfg.value = parseInt($('cfg-av-val').value, 10) || 0;
+        $('cfg-av-lbl').textContent = `${cfg.value}%`;
+        scheduleSave();
+      };
+    } else if (btn.type === 'spotify') {
+      area.innerHTML = `
+        <label class="field-label">Spotify Action</label>
+        <select id="cfg-spotify" class="input">
+          <option value="open">Open / Focus Spotify</option>
+          <option value="play_pause">Play / Pause</option>
+          <option value="next">Next Track</option>
+          <option value="prev">Previous Track</option>
+          <option value="like">Like / Save Current Song</option>
+          <option value="shuffle">Toggle Shuffle</option>
+          <option value="repeat">Toggle Repeat</option>
+          <option value="vol_up">Spotify Volume +</option>
+          <option value="vol_down">Spotify Volume -</option>
+          <option value="mute">Mute / Unmute</option>
+          <option value="seek_fwd">Seek +15s</option>
+          <option value="seek_back">Seek -15s</option>
+          <option value="search">Search in Spotify (Ctrl+L)</option>
+        </select>
+      `;
+      $('cfg-spotify').value = cfg.action || 'play_pause';
+      bindInput('cfg-spotify', 'action');
+    } else if (btn.type === 'launch') {
+      const quickApps = [
+        { label: 'Spotify', icon: 'spotify', color: '#1db954', target: 'spotify' },
+        { label: 'Discord', icon: 'discord', color: '#5865f2', target: 'discord' },
+        { label: 'Telegram', icon: 'telegram', color: '#229ed9', target: 'telegram' },
+        { label: 'Steam', icon: 'steam', color: '#66c0f4', target: 'steam' },
+        { label: 'Chrome', icon: 'chrome', color: '#f59e0b', target: 'chrome' },
+        { label: 'VS Code', icon: 'code', color: '#3b82f6', target: 'code' },
+        { label: 'OBS Studio', icon: 'video', color: '#a855f7', target: 'obs64' },
+        { label: 'VLC', icon: 'film', color: '#f97316', target: 'vlc' },
+      ];
+      area.innerHTML = `
+        <label class="field-label">1-Click Popular Apps</label>
+        <div class="row-gap" style="flex-wrap:wrap;margin-bottom:8px;">
+          ${quickApps
+            .map(
+              (qa, i) =>
+                `<button type="button" class="btn-mini quick-app-btn" data-qa-idx="${i}">${escapeHtml(qa.label)}</button>`
+            )
+            .join('')}
+        </div>
+        <label class="field-label">Quick Folders</label>
+        <div class="row-gap" style="flex-wrap:wrap;margin-bottom:8px;">
+          <button type="button" class="btn-mini quick-dir-btn" data-dir="%USERPROFILE%\Downloads" data-label="Downloads">Downloads</button>
+          <button type="button" class="btn-mini quick-dir-btn" data-dir="%USERPROFILE%\Documents" data-label="Documents">Documents</button>
+          <button type="button" class="btn-mini quick-dir-btn" data-dir="%USERPROFILE%\Pictures" data-label="Pictures">Pictures</button>
+          <button type="button" class="btn-mini quick-dir-btn" data-dir="%USERPROFILE%\Desktop" data-label="Desktop">Desktop</button>
+        </div>
+        <label class="field-label">Application Path, Command, Folder, or URI</label>
         <div class="row-gap">
-          <input id="cfg-target" class="input" type="text" value="${escapeHtml(cfg.target || '')}" placeholder="discord, spotify, calc.exe, or C:\\...\\app.exe">
+          <input id="cfg-target" class="input" type="text" value="${escapeHtml(cfg.target || '')}" placeholder="discord, telegram, steam, spotify, calc.exe">
           <button id="btn-pick-app" class="btn-mini" type="button">Pick App</button>
         </div>
         <select id="cfg-app-picker" class="input" style="display:none;margin-top:6px;"></select>
         <label class="field-label" style="margin-top:8px;">Arguments (Optional)</label>
         <input id="cfg-args" class="input" type="text" value="${escapeHtml(cfg.args || '')}" placeholder="--new-window">
       `;
+      area.querySelectorAll('.quick-app-btn').forEach((el) => {
+        el.onclick = () => {
+          const qa = quickApps[parseInt(el.getAttribute('data-qa-idx'), 10)];
+          cfg.target = qa.target;
+          cfg.args = '';
+          btn.label = qa.label;
+          btn.icon = qa.icon;
+          btn.color = qa.color;
+          $('cfg-target').value = qa.target;
+          $('inp-label').value = qa.label;
+          $('inp-color').value = qa.color;
+          scheduleSave();
+          renderInspector();
+          renderGrid();
+        };
+      });
+      area.querySelectorAll('.quick-dir-btn').forEach((el) => {
+        el.onclick = () => {
+          cfg.target = el.getAttribute('data-dir');
+          cfg.args = '';
+          btn.label = el.getAttribute('data-label');
+          btn.icon = 'folder';
+          btn.color = '#eab308';
+          scheduleSave();
+          renderInspector();
+          renderGrid();
+        };
+      });
       bindInput('cfg-target', 'target');
       bindInput('cfg-args', 'args');
       $('btn-pick-app').onclick = async () => {
@@ -366,10 +618,34 @@
         };
       };
     } else if (btn.type === 'open_url') {
+      const quickLinks = [
+        { label: 'YouTube', icon: 'youtube', color: '#ef4444', url: 'https://www.youtube.com' },
+        { label: 'Twitch', icon: 'twitch', color: '#9146ff', url: 'https://www.twitch.tv' },
+        { label: 'Netflix', icon: 'film', color: '#e50914', url: 'https://www.netflix.com' },
+        { label: 'ChatGPT', icon: 'sparkles', color: '#10b981', url: 'https://chatgpt.com' },
+        { label: 'Gmail', icon: 'bell', color: '#ea4335', url: 'https://mail.google.com' },
+        { label: 'GitHub', icon: 'code', color: '#64748b', url: 'https://github.com' },
+      ];
       area.innerHTML = `
-        <label class="field-label">Website URL</label>
-        <input id="cfg-url" class="input" type="url" value="${escapeHtml(cfg.url || '')}" placeholder="https://www.youtube.com">
+        <label class="field-label">1-Click Popular Links</label>
+        <div class="row-gap" style="flex-wrap:wrap;margin-bottom:8px;">
+          ${quickLinks.map((ql, i) => `<button type="button" class="btn-mini quick-url-btn" data-qu-idx="${i}">${escapeHtml(ql.label)}</button>`).join('')}
+        </div>
+        <label class="field-label">Any Website Link (URL)</label>
+        <input id="cfg-url" class="input" type="url" value="${escapeHtml(cfg.url || '')}" placeholder="https://example.com">
       `;
+      area.querySelectorAll('.quick-url-btn').forEach((el) => {
+        el.onclick = () => {
+          const ql = quickLinks[parseInt(el.getAttribute('data-qu-idx'), 10)];
+          cfg.url = ql.url;
+          btn.label = ql.label;
+          btn.icon = ql.icon;
+          btn.color = ql.color;
+          scheduleSave();
+          renderInspector();
+          renderGrid();
+        };
+      });
       bindInput('cfg-url', 'url');
     } else if (btn.type === 'type_text') {
       area.innerHTML = `
@@ -568,24 +844,75 @@
       renderSteps();
     } else if (btn.type === 'sound') {
       area.innerHTML = `
-        <label class="field-label">Play On</label>
+        <label class="field-label">Play Sound Effect On</label>
         <select id="cfg-snd-target" class="input">
-          <option value="tablet">Tablet Speaker (Built-in Chime)</option>
-          <option value="pc">Windows PC (.wav file)</option>
+          <option value="tablet">Tablet Speaker (Instant WebAudio / Uploaded SFX)</option>
+          <option value="pc">Windows PC Speaker (Uploaded or Local File)</option>
+          <option value="both">Both PC &amp; Tablet</option>
         </select>
         <div id="snd-extra" style="margin-top:8px;"></div>
       `;
       const sel = $('cfg-snd-target');
       sel.value = cfg.target || 'tablet';
-      const renderSnd = () => {
-        if (sel.value === 'pc') {
-          $('snd-extra').innerHTML = `<label class="field-label">WAV File Path on PC</label><input id="cfg-snd-path" class="input" type="text" value="${escapeHtml(cfg.path || '')}" placeholder="C:\\Windows\\Media\\chimes.wav">`;
-          bindInput('cfg-snd-path', 'path');
-        } else {
-          $('snd-extra').innerHTML = `<label class="field-label">Tone</label><select id="cfg-snd-tone" class="input"><option value="chime">Chime</option><option value="alarm">Alert</option></select>`;
-          $('cfg-snd-tone').value = cfg.tone || 'chime';
-          bindInput('cfg-snd-tone', 'tone');
-        }
+      const renderSnd = async () => {
+        const uploaded = (await api('GET', '/api/sounds').catch(() => ({ sounds: [] }))).sounds || [];
+        const uploadedOpts = uploaded
+          .map((s) => `<option value="${escapeHtml(s.url)}">${escapeHtml(s.filename)}</option>`)
+          .join('');
+        $('snd-extra').innerHTML = `
+          <label class="field-label">Built-In Sound Effect</label>
+          <select id="cfg-snd-tone" class="input">
+            <option value="chime">Chime</option>
+            <option value="airhorn">Airhorn</option>
+            <option value="laser">Laser Zap</option>
+            <option value="powerup">Power-Up</option>
+            <option value="success">Success Ding</option>
+            <option value="ding">Bell Ding</option>
+            <option value="buzz">Game Buzzer</option>
+            <option value="alarm">Alert Siren</option>
+          </select>
+          <label class="field-label" style="margin-top:8px;">Or Pick / Upload Custom Sound (MP3, WAV, OGG — max 2MB)</label>
+          <div class="row-gap">
+            <select id="cfg-snd-url" class="input">
+              <option value="">-- Use Built-In SFX Above --</option>
+              ${uploadedOpts}
+            </select>
+            <label class="btn-mini" for="inp-sound-file">Upload<input id="inp-sound-file" type="file" accept="audio/*" hidden></label>
+          </div>
+          ${sel.value !== 'tablet' ? `<label class="field-label" style="margin-top:8px;">Or PC File Path (Optional)</label><input id="cfg-snd-path" class="input" type="text" value="${escapeHtml(cfg.path || '')}" placeholder="C:\\Windows\\Media\\chimes.wav">` : ''}
+        `;
+        $('cfg-snd-tone').value = cfg.tone || 'chime';
+        bindInput('cfg-snd-tone', 'tone');
+        $('cfg-snd-url').value = cfg.url || '';
+        $('cfg-snd-url').onchange = () => {
+          cfg.url = $('cfg-snd-url').value;
+          scheduleSave();
+        };
+        if ($('cfg-snd-path')) bindInput('cfg-snd-path', 'path');
+        $('inp-sound-file').onchange = (e) => {
+          const f = e.target.files[0];
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = async () => {
+            const res = await api('POST', '/api/sounds', { dataUrl: reader.result, name: f.name });
+            if (res && res.ok && res.url) {
+              cfg.url = res.url;
+              cfg.path = '';
+              if (!btn.label || btn.label === 'New Action') {
+                btn.label = f.name.replace(/\.[^.]+$/, '').slice(0, 18);
+                $('inp-label').value = btn.label;
+              }
+              scheduleSave();
+              renderGrid();
+              renderSnd();
+              showToast('Sound effect uploaded!');
+            } else {
+              showToast((res && res.error) || 'Audio upload failed');
+            }
+          };
+          reader.readAsDataURL(f);
+          e.target.value = '';
+        };
       };
       renderSnd();
       sel.onchange = () => {
@@ -620,8 +947,9 @@
       area.innerHTML = `
         <label class="field-label">Live Widget</label>
         <select id="cfg-wid" class="input">
-          <option value="sys_monitor">PC CPU % & RAM % Monitor</option>
-          <option value="clock">Clock & Date</option>
+          <option value="sys_monitor">PC CPU % &amp; RAM % Monitor</option>
+          <option value="clock">Clock &amp; Date</option>
+          <option value="now_playing">Live Now Playing (Spotify / Media)</option>
         </select>
       `;
       $('cfg-wid').value = cfg.widget || 'sys_monitor';
@@ -642,6 +970,56 @@
     $('inp-label').value = btn.label;
     $('inp-color').value = btn.color;
     $('inp-type').value = btn.type;
+    if ($('inp-quick-preset')) {
+      $('inp-quick-preset').value = '';
+      $('inp-quick-preset').onchange = () => {
+        const key = $('inp-quick-preset').value;
+        if (!key) return;
+        const PRESETS = {
+          url_custom: { label: 'Website Link', icon: 'globe', color: '#0ea5e9', type: 'open_url', config: { url: 'https://' } },
+          url_youtube: { label: 'YouTube', icon: 'youtube', color: '#ef4444', type: 'open_url', config: { url: 'https://www.youtube.com' } },
+          url_twitch: { label: 'Twitch', icon: 'twitch', color: '#9146ff', type: 'open_url', config: { url: 'https://www.twitch.tv' } },
+          url_netflix: { label: 'Netflix', icon: 'film', color: '#e50914', type: 'open_url', config: { url: 'https://www.netflix.com' } },
+          url_chatgpt: { label: 'ChatGPT', icon: 'sparkles', color: '#10b981', type: 'open_url', config: { url: 'https://chatgpt.com' } },
+          url_gmail: { label: 'Gmail', icon: 'bell', color: '#ea4335', type: 'open_url', config: { url: 'https://mail.google.com' } },
+          url_github: { label: 'GitHub', icon: 'code', color: '#64748b', type: 'open_url', config: { url: 'https://github.com' } },
+          app_spotify: { label: 'Spotify', icon: 'spotify', color: '#1db954', type: 'spotify', config: { action: 'open' } },
+          app_discord: { label: 'Discord', icon: 'discord', color: '#5865f2', type: 'launch', config: { target: 'discord', args: '' } },
+          app_telegram: { label: 'Telegram', icon: 'telegram', color: '#229ed9', type: 'launch', config: { target: 'telegram', args: '' } },
+          app_steam: { label: 'Steam', icon: 'steam', color: '#66c0f4', type: 'launch', config: { target: 'steam', args: '' } },
+          app_chrome: { label: 'Chrome', icon: 'chrome', color: '#f59e0b', type: 'launch', config: { target: 'chrome', args: '' } },
+          app_vscode: { label: 'VS Code', icon: 'code', color: '#3b82f6', type: 'launch', config: { target: 'code', args: '' } },
+          app_obs: { label: 'OBS Studio', icon: 'video', color: '#a855f7', type: 'launch', config: { target: 'obs64', args: '' } },
+          app_vlc: { label: 'VLC Player', icon: 'film', color: '#f97316', type: 'launch', config: { target: 'vlc', args: '' } },
+          dir_downloads: { label: 'Downloads', icon: 'folder', color: '#eab308', type: 'launch', config: { target: '%USERPROFILE%\\Downloads', args: '' } },
+          dir_documents: { label: 'Documents', icon: 'folder', color: '#eab308', type: 'launch', config: { target: '%USERPROFILE%\\Documents', args: '' } },
+          dir_pictures: { label: 'Pictures', icon: 'folder', color: '#eab308', type: 'launch', config: { target: '%USERPROFILE%\\Pictures', args: '' } },
+          sfx_airhorn: { label: 'Airhorn', icon: 'bell', color: '#f97316', type: 'sound', config: { target: 'tablet', tone: 'airhorn' } },
+          sfx_laser: { label: 'Laser Zap', icon: 'zap', color: '#ec4899', type: 'sound', config: { target: 'tablet', tone: 'laser' } },
+          sfx_powerup: { label: 'Power-Up', icon: 'sparkles', color: '#10b981', type: 'sound', config: { target: 'tablet', tone: 'powerup' } },
+          sfx_success: { label: 'Success!', icon: 'music', color: '#3b82f6', type: 'sound', config: { target: 'tablet', tone: 'success' } },
+          sfx_buzz: { label: 'Buzzer', icon: 'x', color: '#ef4444', type: 'sound', config: { target: 'tablet', tone: 'buzz' } },
+          sfx_custom: { label: 'Custom SFX', icon: 'music', color: '#8b5cf6', type: 'sound', config: { target: 'both', tone: 'chime' } },
+          sp_play: { label: 'Spotify Play', icon: 'play_pause', color: '#1db954', type: 'spotify', config: { action: 'play_pause' } },
+          sp_next: { label: 'Spotify Next', icon: 'skip_forward', color: '#1db954', type: 'spotify', config: { action: 'next' } },
+          sp_like: { label: 'Like Song', icon: 'heart', color: '#ec4899', type: 'spotify', config: { action: 'like' } },
+          wid_now_playing: { label: 'Now Playing', icon: 'music', color: '#1db954', type: 'widget', config: { widget: 'now_playing' } },
+          appvol_spotify_up: { label: 'Spotify +10%', icon: 'vol_up', color: '#1db954', type: 'app_volume', config: { processName: 'spotify', action: 'up' } },
+          appvol_spotify_down: { label: 'Spotify -10%', icon: 'vol_down', color: '#1db954', type: 'app_volume', config: { processName: 'spotify', action: 'down' } },
+          appvol_discord_mute: { label: 'Mute Discord', icon: 'mic_off', color: '#5865f2', type: 'app_volume', config: { processName: 'discord', action: 'mute' } },
+        };
+        const p = PRESETS[key];
+        if (!p) return;
+        btn.label = p.label;
+        btn.icon = p.icon;
+        btn.color = p.color;
+        btn.type = p.type;
+        btn.config = JSON.parse(JSON.stringify(p.config));
+        scheduleSave();
+        renderInspector();
+        renderGrid();
+      };
+    }
 
     renderSwatches(btn.color, (color) => {
       btn.color = color;
@@ -752,6 +1130,10 @@
         area.innerHTML = `<label class="field-label">Hold Media Action</label><select id="hcfg-med" class="input"><option value="play_pause">Play / Pause</option><option value="next">Next Track</option><option value="prev">Previous Track</option><option value="stop">Stop</option><option value="mute">Mute Toggle</option></select>`;
         $('hcfg-med').value = cfg.action || 'next';
         $('hcfg-med').onchange = () => { cfg.action = $('hcfg-med').value; scheduleSave(); };
+      } else if (h.type === 'spotify') {
+        area.innerHTML = `<label class="field-label">Hold Spotify Action</label><select id="hcfg-sp" class="input"><option value="open">Open / Focus Spotify</option><option value="like">Like Current Song</option><option value="play_pause">Play / Pause</option><option value="next">Next Track</option><option value="prev">Previous Track</option><option value="shuffle">Toggle Shuffle</option><option value="repeat">Toggle Repeat</option></select>`;
+        $('hcfg-sp').value = cfg.action || 'open';
+        $('hcfg-sp').onchange = () => { cfg.action = $('hcfg-sp').value; scheduleSave(); };
       } else if (h.type === 'launch') {
         area.innerHTML = `<label class="field-label">Hold Launch Target</label><input id="hcfg-tgt" class="input" type="text" value="${escapeHtml(cfg.target || '')}" placeholder="spotify or calc.exe">`;
         $('hcfg-tgt').oninput = () => { cfg.target = $('hcfg-tgt').value; scheduleSave(); };
@@ -1169,6 +1551,12 @@
     const res = await api('POST', '/api/adb/wifi-enable', { serial });
     $('adb-result-box').innerHTML = `<strong>${res.ok ? 'Wi-Fi ADB Enabled' : 'Error'}:</strong> ${escapeHtml(res.message || res.error || '')}`;
     if (res.ok) refreshAdbDevices();
+  };
+
+  $('btn-apk-fetch').onclick = async () => {
+    $('adb-result-box').innerHTML = '<strong>Downloading...</strong> Fetching TabStreamDeck.apk (v1.1.0) from GitHub Releases to your PC...';
+    const res = await api('POST', '/api/apk/fetch-release', {});
+    $('adb-result-box').innerHTML = `<strong>${res.ok ? 'APK Ready on PC!' : 'Download Error'}:</strong> ${escapeHtml(res.message || res.error || '')} ${res.ok ? 'Click "Push & Install APK via USB" or open /download on the tablet.' : ''}`;
   };
 
   $('btn-adb-install').onclick = async () => {

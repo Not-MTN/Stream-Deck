@@ -5,6 +5,7 @@
     deck: null,
     currentPageId: null,
     stats: { cpuPercent: 0, memPercent: 0 },
+    mediaInfo: { title: '', artist: '', app: '' },
     volume: 65,
     muted: false,
     obs: { connected: false, streaming: false, recording: false, currentScene: '' },
@@ -34,6 +35,7 @@
   var elQuickVolVal = document.getElementById('quick-vol-val');
   var elBtnDim = document.getElementById('btn-dim');
   var elBtnFs = document.getElementById('btn-fs');
+  var elBtnSwitchPc = document.getElementById('btn-switch-pc');
   var elPageTabs = document.getElementById('page-tabs');
   var elGrid = document.getElementById('deck-grid');
   var elToast = document.getElementById('toast');
@@ -84,19 +86,65 @@
 
   function playTone(kind) {
     try {
+      if (kind && String(kind).indexOf('/sounds/') === 0) {
+        var audio = new Audio(kind);
+        audio.play();
+        return;
+      }
       var AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       var ctx = new AudioCtx();
-      var osc = ctx.createOscillator();
-      var gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = kind === 'alarm' ? 880 : 660;
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.26);
+      var now = ctx.currentTime;
+      function note(freq, startOffset, dur, type, vol) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        gain.gain.setValueAtTime(vol || 0.09, now + startOffset);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + dur + 0.02);
+      }
+      if (kind === 'airhorn') {
+        note(392, 0, 0.22, 'sawtooth', 0.11);
+        note(494, 0, 0.22, 'sawtooth', 0.09);
+        note(392, 0.24, 0.42, 'sawtooth', 0.12);
+        note(494, 0.24, 0.42, 'sawtooth', 0.10);
+      } else if (kind === 'laser') {
+        var lo = ctx.createOscillator();
+        var lg = ctx.createGain();
+        lo.type = 'sawtooth';
+        lo.frequency.setValueAtTime(1100, now);
+        lo.frequency.exponentialRampToValueAtTime(140, now + 0.22);
+        lg.gain.setValueAtTime(0.1, now);
+        lg.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+        lo.connect(lg);
+        lg.connect(ctx.destination);
+        lo.start(now);
+        lo.stop(now + 0.24);
+      } else if (kind === 'powerup') {
+        note(523, 0, 0.09, 'triangle', 0.09);
+        note(659, 0.08, 0.09, 'triangle', 0.09);
+        note(784, 0.16, 0.11, 'triangle', 0.1);
+        note(1046, 0.26, 0.22, 'triangle', 0.11);
+      } else if (kind === 'success') {
+        note(587, 0, 0.11, 'sine', 0.09);
+        note(880, 0.1, 0.24, 'sine', 0.1);
+      } else if (kind === 'buzz') {
+        note(140, 0, 0.32, 'sawtooth', 0.11);
+      } else if (kind === 'ding') {
+        note(1046, 0, 0.36, 'sine', 0.1);
+      } else if (kind === 'alarm') {
+        note(880, 0, 0.16, 'square', 0.07);
+        note(880, 0.2, 0.16, 'square', 0.07);
+      } else if (kind === 'click') {
+        note(520, 0, 0.04, 'sine', 0.04);
+      } else {
+        note(660, 0, 0.16, 'sine', 0.08);
+        note(880, 0.1, 0.22, 'sine', 0.08);
+      }
     } catch (e) {}
   }
 
@@ -166,7 +214,10 @@
     for (var i = 0; i < pages.length; i++) {
       var p = pages[i];
       var activeCls = p.id === state.currentPageId ? ' is-active' : '';
-      html += '<button class="page-tab' + activeCls + '" type="button" data-page-id="' + escapeHtml(p.id) + '">' + escapeHtml(p.name) + '</button>';
+      var tabIcon = window.DeckIcons && p.icon
+        ? '<span class="tab-icon">' + window.DeckIcons.getSvg(p.icon, 14) + '</span>'
+        : '';
+      html += '<button class="page-tab' + activeCls + '" type="button" data-page-id="' + escapeHtml(p.id) + '">' + tabIcon + '<span>' + escapeHtml(p.name) + '</span></button>';
     }
     elPageTabs.innerHTML = html;
 
@@ -177,6 +228,19 @@
         switchPage(pid);
       };
     }
+  }
+
+  function hexToRgba(hex, alpha) {
+    var clean = String(hex || '').replace('#', '');
+    if (clean.length === 3) {
+      clean = clean.charAt(0) + clean.charAt(0) + clean.charAt(1) + clean.charAt(1) + clean.charAt(2) + clean.charAt(2);
+    }
+    if (clean.length !== 6) return 'rgba(59, 130, 246, ' + alpha + ')';
+    var r = parseInt(clean.slice(0, 2), 16);
+    var g = parseInt(clean.slice(2, 4), 16);
+    var b = parseInt(clean.slice(4, 6), 16);
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return 'rgba(59, 130, 246, ' + alpha + ')';
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
   }
 
   function escapeHtml(str) {
@@ -231,6 +295,14 @@
         var clk = getClockStrings();
         valueText = clk.timeStr;
         subText = clk.dateStr;
+      } else if (w === 'now_playing') {
+        valueText = (state.mediaInfo && state.mediaInfo.title) || 'Nothing Playing';
+        subText = (state.mediaInfo && state.mediaInfo.artist) || 'Spotify';
+      }
+    } else if (btn.type === 'spotify' && btn.config && (btn.config.action === 'play_pause' || btn.config.action === 'open')) {
+      if (state.mediaInfo && state.mediaInfo.title) {
+        subText = state.mediaInfo.title + (state.mediaInfo.artist ? ' · ' + state.mediaInfo.artist : '');
+        label = btn.label;
       }
     } else if (btn.type === 'timer') {
       var t = ensureTimerState(btn);
@@ -289,19 +361,21 @@
         html += '<div class="deck-slot">';
         if (btn) {
           var v = getButtonVisual(btn);
+          var borderCol = hexToRgba(v.color, 0.36);
+          var pillBg = hexToRgba(v.color, 0.14);
           var iconHtml = btn.image
-            ? '<img class="tile-img" src="' + escapeHtml(btn.image) + '" alt="">'
-            : '<div class="tile-icon" style="color:' + escapeHtml(v.color) + ';">' + (window.DeckIcons ? window.DeckIcons.getSvg(v.icon, 28) : '') + '</div>';
+            ? '<div class="tile-icon-pill" style="background-color:' + pillBg + ';"><img class="tile-img" src="' + escapeHtml(btn.image) + '" alt=""></div>'
+            : '<div class="tile-icon-pill" style="background-color:' + pillBg + ';color:' + escapeHtml(v.color) + ';"><div class="tile-icon">' + (window.DeckIcons ? window.DeckIcons.getSvg(v.icon, 26) : '') + '</div></div>';
           var hasHold = Boolean(btn.holdAction && btn.holdAction.type);
           html +=
-            '<button class="deck-tile" type="button" data-btn-id="' + escapeHtml(btn.id) + '" style="border-color:' + escapeHtml(v.color) + '44;">' +
+            '<button class="deck-tile" type="button" data-btn-id="' + escapeHtml(btn.id) + '" style="border-color:' + borderCol + ';">' +
             '<span class="tile-accent" style="background-color:' + escapeHtml(v.color) + ';"></span>' +
             (v.badge ? '<span class="tile-badge ' + v.badgeClass + '">' + escapeHtml(v.badge) + '</span>' : '') +
             (hasHold ? '<span class="tile-hold-dot" title="Hold for secondary action"></span>' : '') +
             (v.valueText
               ? '<div class="tile-value" data-dyn-val="' + escapeHtml(btn.id) + '">' + escapeHtml(v.valueText) + '</div>' +
                 (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')
-              : iconHtml) +
+              : iconHtml + (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')) +
             '<div class="tile-label">' + escapeHtml(v.label) + '</div>' +
             '</button>';
         } else {
@@ -326,52 +400,88 @@
       (function (el, id) {
         var holdTimer = null;
         var held = false;
+        var moved = false;
+        var startX = 0;
+        var startY = 0;
+        var active = false;
 
         function onDown(ev) {
           state.lastInteraction = Date.now();
           if (ev.type === 'touchstart') {
             state.lastTouchTime = Date.now();
-            ev.preventDefault();
+            if (ev.touches && ev.touches[0]) {
+              startX = ev.touches[0].clientX;
+              startY = ev.touches[0].clientY;
+            }
           } else if (Date.now() - state.lastTouchTime < 500) {
             return;
+          } else {
+            startX = ev.clientX || 0;
+            startY = ev.clientY || 0;
           }
           held = false;
+          moved = false;
+          active = true;
           el.className += ' is-pressed';
 
           holdTimer = setTimeout(function () {
-            held = true;
-            handleLongPress(id);
+            if (!moved && active) {
+              held = true;
+              handleLongPress(id);
+            }
           }, 650);
+        }
 
-          var btnObj = findBtnById(id);
-          var needsHoldWait = btnObj && (btnObj.type === 'timer' || (btnObj.holdAction && btnObj.holdAction.type));
-          if (!needsHoldWait) {
-            clearTimeout(holdTimer);
-            triggerButton(id, false);
+        function onMove(ev) {
+          if (!active) return;
+          var x = (ev.touches && ev.touches[0]) ? ev.touches[0].clientX : (ev.clientX || 0);
+          var y = (ev.touches && ev.touches[0]) ? ev.touches[0].clientY : (ev.clientY || 0);
+          if (Math.abs(x - startX) > 18 || Math.abs(y - startY) > 18) {
+            moved = true;
+            el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
+            if (holdTimer) {
+              clearTimeout(holdTimer);
+              holdTimer = null;
+            }
           }
         }
 
-        function onUp() {
+        function onUp(ev) {
+          if (!active) return;
+          active = false;
           el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
           if (holdTimer) {
             clearTimeout(holdTimer);
             holdTimer = null;
           }
-          var btnObj = findBtnById(id);
-          var needsHoldWait = btnObj && (btnObj.type === 'timer' || (btnObj.holdAction && btnObj.holdAction.type));
-          if (needsHoldWait && !held) {
+          if (ev.type === 'touchend') {
+            ev.preventDefault();
+          }
+          if (!held && !moved) {
             triggerButton(id, false);
           }
         }
 
         el.addEventListener('touchstart', onDown, false);
+        el.addEventListener('touchmove', onMove, false);
         el.addEventListener('touchend', onUp, false);
-        el.addEventListener('touchcancel', onUp, false);
+        el.addEventListener('touchcancel', function () {
+          active = false;
+          el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
+          if (holdTimer) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
+        }, false);
         el.addEventListener('mousedown', onDown, false);
         el.addEventListener('mouseup', onUp, false);
         el.addEventListener('mouseleave', function () {
+          active = false;
           el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
-          if (holdTimer) clearTimeout(holdTimer);
+          if (holdTimer) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
         }, false);
       })(tile, btnId);
     }
@@ -496,6 +606,15 @@
         } else if (btn.config && btn.config.widget === 'clock') {
           valEl.textContent = clk.timeStr;
           if (subEl) subEl.textContent = clk.dateStr;
+        } else if (btn.config && btn.config.widget === 'now_playing') {
+          valEl.textContent = (state.mediaInfo && state.mediaInfo.title) || 'Nothing Playing';
+          if (subEl) subEl.textContent = (state.mediaInfo && state.mediaInfo.artist) || 'Spotify';
+        }
+      } else if (btn.type === 'spotify' && btn.config && (btn.config.action === 'play_pause' || btn.config.action === 'open')) {
+        if (subEl) {
+          subEl.textContent = (state.mediaInfo && state.mediaInfo.title)
+            ? state.mediaInfo.title + (state.mediaInfo.artist ? ' · ' + state.mediaInfo.artist : '')
+            : '';
         }
       } else if (btn.type === 'timer' && valEl) {
         var t = ensureTimerState(btn);
@@ -509,6 +628,7 @@
 
   function applyStatePayload(msg) {
     if (msg.stats) state.stats = msg.stats;
+    if (msg.mediaInfo) state.mediaInfo = msg.mediaInfo;
     if (typeof msg.volume === 'number') state.volume = msg.volume;
     if (typeof msg.muted === 'boolean') state.muted = msg.muted;
     if (msg.obs) state.obs = msg.obs;
@@ -592,6 +712,13 @@
         }
       } else if (msg.type === 'stats') {
         state.stats = msg.stats;
+        if (msg.mediaInfo) {
+          var prevTitle = state.mediaInfo && state.mediaInfo.title;
+          state.mediaInfo = msg.mediaInfo;
+          if (Boolean(prevTitle) !== Boolean(msg.mediaInfo.title)) {
+            renderGrid();
+          }
+        }
         refreshDynamicWidgets();
       } else if (msg.type === 'state') {
         applyStatePayload(msg);
@@ -852,6 +979,43 @@
       }));
     }
   };
+
+  // Horizontal swipe on grid to switch pages (strict ES5)
+  var swipeStartX = 0;
+  var swipeStartY = 0;
+  elGrid.addEventListener('touchstart', function (ev) {
+    if (ev.touches && ev.touches[0]) {
+      swipeStartX = ev.touches[0].clientX;
+      swipeStartY = ev.touches[0].clientY;
+    }
+  }, false);
+  elGrid.addEventListener('touchend', function (ev) {
+    if (!ev.changedTouches || !ev.changedTouches[0] || !state.deck || !state.deck.pages) return;
+    var dx = ev.changedTouches[0].clientX - swipeStartX;
+    var dy = ev.changedTouches[0].clientY - swipeStartY;
+    if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      var pages = state.deck.pages;
+      var idx = -1;
+      for (var i = 0; i < pages.length; i++) {
+        if (pages[i].id === state.currentPageId) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx >= 0) {
+        var nextIdx = dx < 0 ? (idx + 1) % pages.length : (idx - 1 + pages.length) % pages.length;
+        switchPage(pages[nextIdx].id);
+      }
+    }
+  }, false);
+
+  // Multi-PC Switcher button (visible inside Android app)
+  if (elBtnSwitchPc && window.AndroidBridge && window.AndroidBridge.openSetupScreen) {
+    elBtnSwitchPc.style.display = 'inline-block';
+    elBtnSwitchPc.onclick = function () {
+      window.AndroidBridge.openSetupScreen();
+    };
+  }
 
   // Boot
   requestWakeLock();

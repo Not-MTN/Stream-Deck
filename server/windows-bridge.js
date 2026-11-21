@@ -186,6 +186,49 @@ interface IMMDeviceEnumerator {
 [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
 class MMDeviceEnumeratorCom {}
 
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionManager2 {
+    int GetAudioSessionControl(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr SessionControl);
+    int GetSimpleAudioVolume(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr AudioVolume);
+    int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
+}
+
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionEnumerator {
+    int GetCount(out int SessionCount);
+    int GetSession(int SessionCount, out IAudioSessionControl Session);
+}
+
+[Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl {
+    int NotImpl1();
+    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+}
+
+[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl2 {
+    int NotImpl1();
+    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+    int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+    int GetGroupingParam(out Guid pRetVal);
+    int SetGroupingParam(ref Guid Override, ref Guid EventContext);
+    int NotImpl2();
+    int NotImpl3();
+    int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int GetProcessId(out uint pRetVal);
+}
+
+[Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISimpleAudioVolume {
+    int SetMasterVolume(float fLevel, ref Guid EventContext);
+    int GetMasterVolume(out float pfLevel);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid EventContext);
+    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+}
+
 public class DeckAudio {
     private static IAudioEndpointVolume GetVol() {
         var enumerator = new MMDeviceEnumeratorCom() as IMMDeviceEnumerator;
@@ -219,6 +262,61 @@ public class DeckAudio {
     public static void SetMute(bool mute) {
         Guid g = Guid.Empty;
         GetVol().SetMute(mute, ref g);
+    }
+
+    public static int AdjustAppVolume(string appFilter, string mode, int val, out bool mutedOut) {
+        mutedOut = false;
+        var enumerator = new MMDeviceEnumeratorCom() as IMMDeviceEnumerator;
+        IMMDevice dev;
+        enumerator.GetDefaultAudioEndpoint(0, 1, out dev);
+        Guid iid = typeof(IAudioSessionManager2).GUID;
+        object mgrObj;
+        dev.Activate(ref iid, 23, IntPtr.Zero, out mgrObj);
+        var mgr = (IAudioSessionManager2)mgrObj;
+        IAudioSessionEnumerator sesEnum;
+        mgr.GetSessionEnumerator(out sesEnum);
+        int count;
+        sesEnum.GetCount(out count);
+        string needle = (appFilter ?? "").ToLowerInvariant().Replace(".exe", "");
+        int matchedCount = 0;
+        int lastVol = -1;
+        for (int i = 0; i < count; i++) {
+            IAudioSessionControl ctrl;
+            sesEnum.GetSession(i, out ctrl);
+            var ctrl2 = ctrl as IAudioSessionControl2;
+            if (ctrl2 == null) continue;
+            uint pid;
+            ctrl2.GetProcessId(out pid);
+            string pname = "";
+            try {
+                if (pid > 0) pname = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+            } catch {}
+            string dname = "";
+            try { ctrl2.GetDisplayName(out dname); } catch {}
+            if (string.IsNullOrEmpty(needle) || pname.Contains(needle) || (dname != null && dname.ToLowerInvariant().Contains(needle))) {
+                var sav = ctrl as ISimpleAudioVolume;
+                if (sav == null) continue;
+                float cur = 1.0f;
+                sav.GetMasterVolume(out cur);
+                bool m = false;
+                sav.GetMute(out m);
+                Guid g = Guid.Empty;
+                if (mode == "mute") {
+                    m = !m;
+                    sav.SetMute(m, ref g);
+                } else {
+                    float next = mode == "set" ? (val / 100.0f) : (cur + (val / 100.0f));
+                    if (next < 0f) next = 0f;
+                    if (next > 1f) next = 1f;
+                    sav.SetMasterVolume(next, ref g);
+                    cur = next;
+                }
+                mutedOut = m;
+                lastVol = (int)Math.Round(cur * 100);
+                matchedCount++;
+            }
+        }
+        return matchedCount > 0 ? lastVol : -1;
     }
 }
 "@
@@ -307,17 +405,26 @@ while ($true) {
                 }
             }
             'play_sound' {
-                $p = [string]$req.path
+                $p = [Environment]::ExpandEnvironmentVariables([string]$req.path)
                 if (Test-Path $p) {
-                    $sp = New-Object System.Media.SoundPlayer $p
-                    $sp.Play()
+                    if ($p -match '\.wav$') {
+                        $sp = New-Object System.Media.SoundPlayer $p
+                        $sp.Play()
+                    } else {
+                        Add-Type -AssemblyName PresentationCore -ErrorAction SilentlyContinue
+                        $mp = New-Object System.Windows.Media.MediaPlayer
+                        $mp.Open([Uri]$p)
+                        $mp.Volume = 1.0
+                        $mp.Play()
+                    }
+                    $res.message = "Playing $(Split-Path -Leaf $p) on PC"
                 } else {
                     $res.ok = $false
                     $res.error = "Sound file not found: $p"
                 }
             }
             'launch' {
-                $target = [string]$req.target
+                $target = [Environment]::ExpandEnvironmentVariables([string]$req.target)
                 $args = [string]$req.args
                 $resolved = $target
                 if ($target -notmatch '^[a-zA-Z]+://' -and -not (Test-Path $target)) {
@@ -335,8 +442,38 @@ while ($true) {
                         if ($base -match 'discord') {
                             $disc = "$env:LOCALAPPDATA\Discord\Update.exe"
                             if (Test-Path $disc) { $resolved = $disc; if (-not $args) { $args = '--processStart Discord.exe' } }
-                        } elseif ($base -match 'spotify' -and (Test-Path "$env:APPDATA\Spotify\Spotify.exe")) {
-                            $resolved = "$env:APPDATA\Spotify\Spotify.exe"
+                        } elseif ($base -match 'telegram') {
+                            $tgPaths = @("$env:APPDATA\Telegram Desktop\Telegram.exe", "$env:LOCALAPPDATA\Telegram Desktop\Telegram.exe")
+                            $tgHit = $tgPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($tgHit) { $resolved = $tgHit }
+                            else {
+                                $lnk = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter "*Telegram*.lnk" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                                if ($lnk) { $resolved = $lnk.FullName } else { $resolved = 'tg://' }
+                            }
+                        } elseif ($base -match 'steam') {
+                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+                            $stPaths = @("$pf86\Steam\steam.exe", "$env:ProgramFiles\Steam\steam.exe")
+                            $stHit = $stPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($stHit) { $resolved = $stHit } else { $resolved = 'steam://open/main' }
+                        } elseif ($base -match 'spotify') {
+                            $spPaths = @("$env:APPDATA\Spotify\Spotify.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\Spotify.exe")
+                            $spHit = $spPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($spHit) { $resolved = $spHit } else { $resolved = 'spotify:' }
+                        } elseif ($base -match 'chrome') {
+                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+                            $chPaths = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe")
+                            $chHit = $chPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($chHit) { $resolved = $chHit }
+                        } elseif ($base -match 'obs') {
+                            $obsExe = "$env:ProgramFiles\obs-studio\bin\\64bit\obs64.exe"
+                            if (Test-Path $obsExe) { $resolved = $obsExe }
+                        } elseif ($base -match 'vlc') {
+                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+                            $vlcPaths = @("$env:ProgramFiles\VideoLAN\VLC\vlc.exe", "$pf86\VideoLAN\VLC\vlc.exe")
+                            $vlcHit = $vlcPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($vlcHit) { $resolved = $vlcHit }
+                        } elseif ($base -match 'whatsapp') {
+                            $resolved = 'whatsapp://'
                         } elseif ($base -match '^(code|vscode)$' -and (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) {
                             $resolved = "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe"
                         } else {
@@ -352,8 +489,102 @@ while ($true) {
                 }
                 $res.message = "Launched $target"
             }
+            'spotify_control' {
+                $act = [string]$req.action
+                $spProc = Get-Process -Name 'Spotify' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+                if ($act -eq 'open') {
+                    if ($spProc) {
+                        [DeckWin32]::ShowWindow($spProc.MainWindowHandle, 9) | Out-Null
+                        [DeckWin32]::SetForegroundWindow($spProc.MainWindowHandle) | Out-Null
+                        $res.message = 'Focused Spotify'
+                    } else {
+                        $spExe = @("$env:APPDATA\Spotify\Spotify.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\Spotify.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                        if ($spExe) { Start-Process -FilePath $spExe } else { Start-Process 'spotify:' }
+                        $res.message = 'Launched Spotify'
+                    }
+                } elseif ($act -in @('play_pause','next','prev','mute','vol_up','vol_down')) {
+                    $appCmdMap = @{
+                        'play_pause' = 0xE0000
+                        'next'       = 0xB0000
+                        'prev'       = 0xC0000
+                        'mute'       = 0x80000
+                        'vol_down'   = 0x90000
+                        'vol_up'     = 0xA0000
+                    }
+                    if ($spProc -and $act -in @('play_pause','next','prev')) {
+                        [DeckWin32]::SendMessage($spProc.MainWindowHandle, 0x0319, [IntPtr]::Zero, [IntPtr]$appCmdMap[$act]) | Out-Null
+                    } else {
+                        if ($spProc -and $act -in @('vol_up','vol_down')) {
+                            [DeckWin32]::ShowWindow($spProc.MainWindowHandle, 9) | Out-Null
+                            [DeckWin32]::SetForegroundWindow($spProc.MainWindowHandle) | Out-Null
+                            Start-Sleep -Milliseconds 60
+                            if ($act -eq 'vol_up') { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x26)) }
+                            else { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x28)) }
+                        } else {
+                            $vkMap = @{ 'play_pause'=0xB3; 'next'=0xB0; 'prev'=0xB1; 'mute'=0xAD; 'vol_up'=0xAF; 'vol_down'=0xAE }
+                            [DeckWin32]::TapKey([byte]$vkMap[$act])
+                        }
+                    }
+                    $res.message = "Spotify: $act"
+                } else {
+                    if (-not $spProc) {
+                        $spExe = @("$env:APPDATA\Spotify\Spotify.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\Spotify.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                        if ($spExe) { Start-Process -FilePath $spExe } else { Start-Process 'spotify:' }
+                        Start-Sleep -Milliseconds 900
+                        $spProc = Get-Process -Name 'Spotify' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+                    }
+                    if ($spProc) {
+                        $prevHwnd = [DeckWin32]::GetForegroundWindow()
+                        [DeckWin32]::ShowWindow($spProc.MainWindowHandle, 9) | Out-Null
+                        [DeckWin32]::SetForegroundWindow($spProc.MainWindowHandle) | Out-Null
+                        Start-Sleep -Milliseconds 70
+                        switch ($act) {
+                            'like'      { [DeckWin32]::SendCombo([byte[]]@(0x12, 0x10, 0x42)) }
+                            'shuffle'   { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x53)) }
+                            'repeat'    { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x52)) }
+                            'seek_fwd'  { [DeckWin32]::SendCombo([byte[]]@(0x10, 0x27)) }
+                            'seek_back' { [DeckWin32]::SendCombo([byte[]]@(0x10, 0x25)) }
+                            'search'    { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x4C)) }
+                        }
+                        if ($act -ne 'search' -and $prevHwnd -ne [IntPtr]::Zero -and $prevHwnd -ne $spProc.MainWindowHandle) {
+                            Start-Sleep -Milliseconds 40
+                            [DeckWin32]::SetForegroundWindow($prevHwnd) | Out-Null
+                        }
+                    }
+                    $res.message = "Spotify: $act"
+                }
+            }
             'active_window' {
                 $res.title = [DeckWin32]::ActiveWindowTitle()
+            }
+            'app_volume' {
+                $mutedOut = $false
+                $newLvl = [DeckAudio]::AdjustAppVolume([string]$req.app, [string]$req.mode, [int]$req.value, [ref]$mutedOut)
+                if ($newLvl -ge 0) {
+                    $res.appVolume = $newLvl
+                    $res.muted = $mutedOut
+                    $res.message = "$($req.app): $(if ($mutedOut) { 'Muted' } else { "$newLvl%" })"
+                } else {
+                    $res.ok = $false
+                    $res.error = "No active audio session for '$($req.app)' (play audio in that app first)"
+                }
+            }
+            'media_info' {
+                $title = ''
+                $artist = ''
+                $app = ''
+                $sp = Get-Process -Name 'Spotify' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
+                if ($sp -and $sp.MainWindowTitle -and $sp.MainWindowTitle -notmatch '^Spotify') {
+                    $parts = $sp.MainWindowTitle -split ' - ', 2
+                    if ($parts.Count -eq 2) {
+                        $artist = $parts[0].Trim()
+                        $title = $parts[1].Trim()
+                        $app = 'Spotify'
+                    }
+                }
+                $res.title = $title
+                $res.artist = $artist
+                $res.app = $app
             }
             'notify' {
                 $ni = New-Object System.Windows.Forms.NotifyIcon
@@ -620,11 +851,33 @@ class OSBridge {
     return this._sendWorker({ op: 'launch', target, args });
   }
 
+  async spotifyControl(action = 'play_pause') {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, message: `Simulated Spotify: ${action}` };
+    }
+    return this._sendWorker({ op: 'spotify_control', action: String(action || 'play_pause') });
+  }
+
   async getActiveWindowTitle() {
     if (!this.isWindows) {
       return { ok: true, simulated: true, title: this._simState.activeWindow };
     }
     return this._sendWorker({ op: 'active_window' }, 2000);
+  }
+
+  async adjustAppVolume({ app = 'Spotify', mode = 'delta', value = 10 } = {}) {
+    if (!app) return { ok: false, error: 'Missing target app name' };
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, appVolume: 75, muted: false, message: `Simulated ${app} volume (${mode} ${value})` };
+    }
+    return this._sendWorker({ op: 'app_volume', app: String(app), mode: String(mode), value: Number(value) || 0 });
+  }
+
+  async getMediaInfo() {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, title: 'Midnight City', artist: 'M83', app: 'Spotify' };
+    }
+    return this._sendWorker({ op: 'media_info' }, 1800);
   }
 
   async listInstalledApps() {
@@ -640,9 +893,11 @@ class OSBridge {
           { name: 'Google Chrome', target: 'chrome' },
           { name: 'Microsoft Edge', target: 'msedge' },
           { name: 'Discord', target: 'discord' },
+          { name: 'Telegram', target: 'telegram' },
           { name: 'Spotify', target: 'spotify' },
+          { name: 'Steam', target: 'steam' },
           { name: 'OBS Studio', target: 'obs64' },
-          { name: 'Steam', target: 'steam://open/main' },
+          { name: 'VLC Media Player', target: 'vlc' },
         ],
       };
     }
@@ -654,13 +909,17 @@ class OSBridge {
   }
 
   async openUrl(url) {
-    if (!url || !/^https?:\/\//i.test(url)) {
-      return { ok: false, error: 'URL must start with http:// or https://' };
+    let clean = String(url || '').trim();
+    if (!clean) {
+      return { ok: false, error: 'Missing website URL' };
+    }
+    if (!/^[a-zA-Z]+:\/\//i.test(clean)) {
+      clean = `https://${clean}`;
     }
     if (!this.isWindows) {
-      return { ok: true, simulated: true, message: `Simulated open URL: ${url}` };
+      return { ok: true, simulated: true, message: `Simulated open URL: ${clean}` };
     }
-    return this._sendWorker({ op: 'launch', target: url, args: '' });
+    return this._sendWorker({ op: 'launch', target: clean, args: '' });
   }
 
   async playSound(soundPath) {
