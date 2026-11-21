@@ -487,7 +487,7 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
       const ext = path.extname(resolved).toLowerCase();
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
       });
       res.end(data);
     });

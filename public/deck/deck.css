@@ -40,6 +40,8 @@ body.theme-slate {
 
 /* Top Bar */
 .top-bar {
+  position: relative;
+  z-index: 60;
   display: -webkit-box;
   display: -webkit-flex;
   display: flex;
@@ -49,15 +51,17 @@ body.theme-slate {
   -webkit-box-pack: justify;
   -webkit-justify-content: space-between;
   justify-content: space-between;
-  height: 44px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 4px 10px;
   margin-bottom: 6px;
   background-color: #0b0e14;
   border: 1px solid #1e2636;
   border-radius: 12px;
   font-size: 13px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 body.theme-slate .top-bar {
@@ -159,21 +163,17 @@ body.theme-slate .top-bar {
   color: #fecaca;
 }
 
-.tools-wrap {
-  position: relative;
-}
-
 .tools-menu {
-  position: absolute;
-  top: 38px;
-  right: 0;
-  min-width: 195px;
+  position: fixed;
+  top: 56px;
+  right: 12px;
+  min-width: 210px;
   background-color: #0e131d;
-  border: 1px solid #2b3852;
+  border: 1px solid #3b82f6;
   border-radius: 12px;
   padding: 6px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8);
-  z-index: 95;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85);
+  z-index: 9999;
 }
 
 .tools-item {

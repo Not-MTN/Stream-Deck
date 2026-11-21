@@ -1796,22 +1796,37 @@
   }, false);
 
   // Tools Menu popover + Multi-PC Switcher (strict ES5)
-  if (elBtnToolsMenu && elToolsMenu) {
-    elBtnToolsMenu.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      elToolsMenu.style.display = elToolsMenu.style.display === 'none' ? 'block' : 'none';
-    };
-    document.addEventListener('click', function (e) {
-      if (elToolsMenu.style.display !== 'none' && e.target !== elBtnToolsMenu && !elToolsMenu.contains(e.target)) {
-        elToolsMenu.style.display = 'none';
+  var toolsMenuOpen = false;
+  function setToolsMenuOpen(open) {
+    toolsMenuOpen = Boolean(open);
+    if (elToolsMenu) {
+      if (toolsMenuOpen && elBtnToolsMenu && elBtnToolsMenu.getBoundingClientRect) {
+        var r = elBtnToolsMenu.getBoundingClientRect();
+        elToolsMenu.style.top = Math.round(r.bottom + 6) + 'px';
       }
+      elToolsMenu.style.display = toolsMenuOpen ? 'block' : 'none';
+    }
+    if (elBtnToolsMenu) {
+      elBtnToolsMenu.className = toolsMenuOpen ? 'icon-btn is-active' : 'icon-btn';
+    }
+  }
+  if (elBtnToolsMenu && elToolsMenu) {
+    elBtnToolsMenu.addEventListener('click', function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      if (e && e.preventDefault) e.preventDefault();
+      setToolsMenuOpen(!toolsMenuOpen);
     }, false);
-    elToolsMenu.onclick = function (e) {
+    document.addEventListener('click', function (e) {
+      if (!toolsMenuOpen) return;
+      if (e && (e.target === elBtnToolsMenu || elToolsMenu.contains(e.target))) return;
+      setToolsMenuOpen(false);
+    }, false);
+    elToolsMenu.addEventListener('click', function (e) {
       var t = e && e.target;
       if (t && t.className && String(t.className).indexOf('tools-item') !== -1) {
-        elToolsMenu.style.display = 'none';
+        setToolsMenuOpen(false);
       }
-    };
+    }, false);
   }
   if (elBtnToolsAudio) {
     elBtnToolsAudio.onclick = function () { openAudioPicker(); };
