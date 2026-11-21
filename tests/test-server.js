@@ -367,6 +367,45 @@ async function runTests() {
     assert.strictEqual(fwFix.status, 200);
     assert.strictEqual(typeof fwFix.body.ok, 'boolean');
 
+    // Community Packs, Device Profiles, Conditional Action, Extended Icons & Telemetry
+    const packsRes = await requestJson(baseUrl, 'GET', '/api/packs');
+    assert.strictEqual(Array.isArray(packsRes.body.packs) && packsRes.body.packs.length >= 4, true);
+    const packInstall = await requestJson(baseUrl, 'POST', '/api/packs/install', { packId: 'pack-streamer-pro' });
+    assert.strictEqual(packInstall.body.ok, true);
+    assert.strictEqual(packInstall.body.page.name, 'Streamer Pro');
+
+    const devProf = await requestJson(baseUrl, 'POST', '/api/devices/profile', {
+      deviceKey: 'dev-test-phone',
+      name: 'Android Phone',
+      defaultPageId: packInstall.body.page.id,
+      layoutMode: 'phone',
+    });
+    assert.strictEqual(devProf.body.ok, true);
+    assert.strictEqual(devProf.body.deck.deviceProfiles['dev-test-phone'].layoutMode, 'phone');
+
+    const condRes = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      action: {
+        type: 'conditional',
+        config: {
+          condition: 'app_running',
+          processName: 'spotify',
+          thenAction: { type: 'notify', config: { title: 'Test', text: 'Spotify Running' } },
+          elseAction: { type: 'notify', config: { title: 'Test', text: 'Spotify Closed' } },
+        },
+      },
+    });
+    assert.strictEqual(condRes.body.ok, true);
+    assert.strictEqual(condRes.body.conditionMatched, true);
+    assert.strictEqual(condRes.body.branch, 'then');
+
+    require('../public/shared/icons');
+    assert.strictEqual(typeof global.DeckIcons.getCategories, 'function');
+    assert.strictEqual(global.DeckIcons.getNames().includes('gauge'), true);
+    const pcExtra = await app.bridge.getPcExtra();
+    assert.strictEqual(typeof pcExtra.cpuTemp, 'number');
+    assert.strictEqual(typeof pcExtra.gpuTemp, 'number');
+    console.log('  [PASS] Packs, device profiles, conditional If/Else, icon categories, and sensor telemetry');
+
     // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
     if (app.discovery && app.discovery.active) {
       const discOk = await new Promise((resolve) => {

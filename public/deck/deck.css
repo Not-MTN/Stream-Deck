@@ -778,21 +778,93 @@ body:not(.low-power) .deck-tile.is-pressed {
 }
 
 .dim-clock {
-  font-size: 56px;
+  font-size: 64px;
   font-weight: 700;
-  color: #1e293b;
+  color: #e2e8f0;
+  line-height: 1;
+}
+
+.dim-date {
+  margin-top: 6px;
+  font-size: 14px;
+  color: #64748b;
 }
 
 .dim-stats {
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: 13px;
+  color: #38bdf8;
+}
+
+.dim-media {
+  margin: 16px auto 0;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background-color: #0b0e14;
+  border: 1px solid #1e293b;
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  gap: 12px;
+  max-width: 340px;
+  text-align: left;
+}
+
+.dim-art {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+.dim-track-info {
+  -webkit-box-flex: 1;
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+}
+
+.dim-track {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dim-artist {
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dim-media-btns {
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  gap: 4px;
+}
+
+.dim-overlay.is-pure-black .dim-clock,
+.dim-overlay.is-pure-black .dim-date,
+.dim-overlay.is-pure-black .dim-stats {
   color: #1e293b;
 }
 
+.dim-overlay.is-pure-black .dim-media {
+  display: none !important;
+}
+
 .dim-hint {
-  margin-top: 10px;
+  margin-top: 14px;
   font-size: 12px;
-  color: #141b26;
+  color: #334155;
 }
 
 @media (max-width: 700px) {

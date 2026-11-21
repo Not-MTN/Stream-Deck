@@ -5,7 +5,7 @@
     deck: null,
     currentPageId: null,
     folderStack: [], // stack of { label, cols, rows, buttons }
-    stats: { cpuPercent: 0, memPercent: 0, diskPercent: 0, gpuPercent: 0 },
+    stats: { cpuPercent: 0, memPercent: 0, diskPercent: 0, gpuPercent: 0, cpuTemp: 0, gpuTemp: 0, netDownMbps: 0, netUpMbps: 0 },
     mediaInfo: { title: '', artist: '', album: '', app: '', playing: false, thumbnail: '' },
     volume: 65,
     muted: false,
@@ -18,6 +18,9 @@
     liveValues: {},   // buttonId -> string
     timers: {},
     swipeLocked: false,
+    layoutMode: 'auto',
+    deviceId: '',
+    appliedInitialDevicePage: false,
     ws: null,
     wsConnected: false,
     token: '',
@@ -29,6 +32,12 @@
 
   try {
     state.token = window.localStorage ? window.localStorage.getItem('deck_token') || '' : '';
+    var savedDid = window.localStorage ? window.localStorage.getItem('deck_device_id') || '' : '';
+    if (!savedDid) {
+      savedDid = 'dev-' + Math.random().toString(36).slice(2, 10);
+      if (window.localStorage) window.localStorage.setItem('deck_device_id', savedDid);
+    }
+    state.deviceId = savedDid;
   } catch (e) {}
 
   var elTopBar = document.getElementById('top-bar');
@@ -90,7 +99,15 @@
   var elDimOverlay = document.getElementById('dim-overlay');
   var elDimBox = document.getElementById('dim-box');
   var elDimClock = document.getElementById('dim-clock');
+  var elDimDate = document.getElementById('dim-date');
   var elDimStats = document.getElementById('dim-stats');
+  var elDimMedia = document.getElementById('dim-media');
+  var elDimArt = document.getElementById('dim-art');
+  var elDimTrack = document.getElementById('dim-track');
+  var elDimArtist = document.getElementById('dim-artist');
+  var elDimPrev = document.getElementById('dim-prev');
+  var elDimPlay = document.getElementById('dim-play');
+  var elDimNext = document.getElementById('dim-next');
 
   var toastTimer = null;
   var reconnectTimer = null;
@@ -243,7 +260,7 @@
     }
   }
 
-  function applySettings() {
+  function applySettings(isInit) {
     var settings = (state.deck && state.deck.settings) || {};
     var themeClass = settings.theme === 'slate' ? 'theme-slate' : 'theme-oled';
     var powerClass = settings.lowPowerMode !== false ? ' low-power' : '';
@@ -254,6 +271,13 @@
     if (typeof settings.swipeLocked === 'boolean') {
       state.swipeLocked = settings.swipeLocked;
       updateSwipeLockBtn();
+    }
+    var profiles = (state.deck && state.deck.deviceProfiles) || {};
+    var prof = profiles[state.deviceId] || profiles[detectDeviceName()] || null;
+    state.layoutMode = (prof && prof.layoutMode) || 'auto';
+    if (isInit && !state.appliedInitialDevicePage && prof && prof.defaultPageId) {
+      state.currentPageId = prof.defaultPageId;
+      state.appliedInitialDevicePage = true;
     }
   }
 
@@ -407,6 +431,11 @@
       } else if (w === 'pc_vitals') {
         valueText = 'CPU ' + state.stats.cpuPercent + '% · GPU ' + (state.stats.gpuPercent || 0) + '%';
         subText = 'RAM ' + state.stats.memPercent + '% · Disk ' + (state.stats.diskPercent || 0) + '%';
+      } else if (w === 'telemetry_strip') {
+        var cTmp = state.stats.cpuTemp ? (' ' + state.stats.cpuTemp + 'C') : '';
+        var gTmp = state.stats.gpuTemp ? (' ' + state.stats.gpuTemp + 'C') : '';
+        valueText = 'CPU ' + state.stats.cpuPercent + '%' + cTmp + ' · GPU ' + (state.stats.gpuPercent || 0) + '%' + gTmp;
+        subText = 'RAM ' + state.stats.memPercent + '% · Net ' + (state.stats.netDownMbps || 0) + '/' + (state.stats.netUpMbps || 0) + 'M';
       } else if (w === 'clock') {
         var clk = getClockStrings();
         valueText = clk.timeStr;
@@ -427,6 +456,21 @@
       if (state.mediaInfo && state.mediaInfo.title) {
         subText = state.mediaInfo.title + (state.mediaInfo.artist ? ' · ' + state.mediaInfo.artist : '');
         artBg = (state.mediaInfo && state.mediaInfo.thumbnail) || '';
+      }
+    } else if (btn.type === 'conditional') {
+      var cond = (btn.config && btn.config.condition) || 'obs_streaming';
+      var matched = false;
+      if (cond === 'obs_streaming') matched = Boolean(state.obs && state.obs.streaming);
+      else if (cond === 'obs_recording') matched = Boolean(state.obs && state.obs.recording);
+      else if (cond === 'pc_muted') matched = Boolean(state.muted);
+      else if (cond === 'mic_muted') matched = Boolean(state.micMuted);
+      if (matched) {
+        label = (btn.config && btn.config.thenLabel) || label;
+        badge = 'ACTIVE';
+        badgeClass = 'is-live';
+      } else {
+        label = (btn.config && btn.config.elseLabel) || label;
+        badge = 'READY';
       }
     } else if (btn.type === 'timer') {
       var t = ensureTimerState(btn);
@@ -471,6 +515,12 @@
 
     var cols = surface.cols || 4;
     var rows = surface.rows || 3;
+    var isPortraitPhone = state.layoutMode === 'phone' || (state.layoutMode === 'auto' && window.innerHeight > window.innerWidth && window.innerWidth < 620);
+    if (isPortraitPhone && cols > rows) {
+      var tmpCols = cols;
+      cols = rows;
+      rows = tmpCols;
+    }
     var slotMap = {};
     var buttons = surface.buttons || [];
     for (var i = 0; i < buttons.length; i++) {
@@ -1027,6 +1077,11 @@
         } else if (w === 'pc_vitals') {
           valEl.textContent = 'CPU ' + state.stats.cpuPercent + '% · GPU ' + (state.stats.gpuPercent || 0) + '%';
           if (subEl) subEl.textContent = 'RAM ' + state.stats.memPercent + '% · Disk ' + (state.stats.diskPercent || 0) + '%';
+        } else if (w === 'telemetry_strip') {
+          var cT = state.stats.cpuTemp ? (' ' + state.stats.cpuTemp + 'C') : '';
+          var gT = state.stats.gpuTemp ? (' ' + state.stats.gpuTemp + 'C') : '';
+          valEl.textContent = 'CPU ' + state.stats.cpuPercent + '%' + cT + ' · GPU ' + (state.stats.gpuPercent || 0) + '%' + gT;
+          if (subEl) subEl.textContent = 'RAM ' + state.stats.memPercent + '% · Net ' + (state.stats.netDownMbps || 0) + '/' + (state.stats.netUpMbps || 0) + 'M';
         } else if (w === 'clock') {
           valEl.textContent = clk.timeStr;
           if (subEl) subEl.textContent = clk.dateStr;
@@ -1052,9 +1107,26 @@
       }
     }
     if (state.dimmed) {
+      var ssMode = (state.deck && state.deck.settings && state.deck.settings.screensaverMode) || 'clock_media';
+      elDimOverlay.className = ssMode === 'pure_black' ? 'dim-overlay is-pure-black' : 'dim-overlay';
       elDimClock.textContent = clk.timeStr;
-      elDimStats.textContent = 'CPU ' + state.stats.cpuPercent + '% · RAM ' + state.stats.memPercent + '%' +
-        (state.mediaInfo && state.mediaInfo.title ? ' · ' + state.mediaInfo.title : '');
+      if (elDimDate) elDimDate.textContent = clk.dateStr;
+      var tempTxt = state.stats.cpuTemp ? (' (' + state.stats.cpuTemp + 'C)') : '';
+      var gpuTxt = ' · GPU ' + (state.stats.gpuPercent || 0) + '%' + (state.stats.gpuTemp ? (' (' + state.stats.gpuTemp + 'C)') : '');
+      elDimStats.textContent = 'CPU ' + state.stats.cpuPercent + '%' + tempTxt + gpuTxt + ' · RAM ' + state.stats.memPercent + '%';
+      if (elDimMedia && ssMode !== 'pure_black') {
+        elDimMedia.style.display = 'flex';
+        if (elDimTrack) elDimTrack.textContent = (state.mediaInfo && state.mediaInfo.title) || 'Desk Clock Mode';
+        if (elDimArtist) elDimArtist.textContent = (state.mediaInfo && (state.mediaInfo.artist || state.mediaInfo.app)) || 'Media Frame';
+        if (elDimArt) {
+          if (state.mediaInfo && state.mediaInfo.thumbnail) {
+            elDimArt.src = state.mediaInfo.thumbnail;
+            elDimArt.style.display = 'block';
+          } else {
+            elDimArt.style.display = 'none';
+          }
+        }
+      }
     }
   }
 
@@ -1109,6 +1181,7 @@
       ws.send(JSON.stringify({
         type: 'hello',
         role: 'deck',
+        deviceId: state.deviceId,
         deviceName: detectDeviceName(),
         token: state.token
       }));
@@ -1134,7 +1207,7 @@
         }
         if (msg.deck) {
           state.deck = msg.deck;
-          applySettings();
+          applySettings(true);
           renderTabs();
           renderGrid();
         }
@@ -1436,6 +1509,20 @@
   }
   elBtnDim.onclick = enterDim;
   elDimOverlay.onclick = exitDim;
+  function bindDimMediaBtn(el, act) {
+    if (!el) return;
+    el.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      if (state.wsConnected && state.ws && state.ws.readyState === 1) {
+        state.ws.send(JSON.stringify({ type: 'action', actionType: 'media', config: { action: act } }));
+      } else {
+        xhrJson('POST', '/api/trigger', { action: { type: 'media', config: { action: act } } }, function () {});
+      }
+    };
+  }
+  bindDimMediaBtn(elDimPrev, 'prev');
+  bindDimMediaBtn(elDimPlay, 'play_pause');
+  bindDimMediaBtn(elDimNext, 'next');
 
   // PIN unlock
   elPinSubmit.onclick = function () {

@@ -410,10 +410,12 @@
     });
   }
 
-  function renderIconPicker(activeIcon, filterText, onPick) {
+  function renderIconPicker(activeIcon, filterText, cat, onPick) {
     const wrap = $('icon-picker');
     const q = String(filterText || '').trim().toLowerCase();
-    const names = window.DeckIcons.getNames().filter((n) => !q || n.toLowerCase().includes(q));
+    const cats = window.DeckIcons.getCategories ? window.DeckIcons.getCategories() : {};
+    let pool = cat && cat !== 'all' && cats[cat] ? cats[cat] : window.DeckIcons.getNames();
+    const names = pool.filter((n) => !q || n.toLowerCase().includes(q));
     wrap.innerHTML = names
       .map(
         (name) => `<button type="button" class="icon-opt ${name === activeIcon ? 'is-active' : ''}" data-icon="${name}" title="${name}">${window.DeckIcons.getSvg(name, 18)}</button>`
@@ -1159,12 +1161,90 @@
       $('cfg-tm-mode').value = cfg.mode || 'countdown';
       bindInput('cfg-tm-mode', 'mode');
       bindInput('cfg-tm-sec', 'seconds', (v) => parseInt(v, 10) || 60);
+    } else if (btn.type === 'conditional') {
+      cfg.thenAction = cfg.thenAction || { type: 'obs', config: { action: 'stop_stream' } };
+      cfg.elseAction = cfg.elseAction || { type: 'obs', config: { action: 'start_stream' } };
+      area.innerHTML = `
+        <label class="field-label">Condition (Live Check)</label>
+        <select id="cfg-cond" class="input">
+          <option value="obs_streaming">If OBS Is Streaming</option>
+          <option value="obs_recording">If OBS Is Recording</option>
+          <option value="pc_muted">If PC Volume Is Muted</option>
+          <option value="mic_muted">If PC Mic Is Muted</option>
+          <option value="app_running">If App Is Running (Process)</option>
+          <option value="time_range">If Time Is Between (HH:MM)</option>
+        </select>
+        <div id="cfg-cond-extra" style="margin-top:6px;"></div>
+        <div class="row-gap" style="margin-top:6px;">
+          <div style="flex:1;"><label class="field-label">True Label</label><input id="cfg-cond-tlabel" class="input" type="text" value="${escapeHtml(cfg.thenLabel || 'ACTIVE')}"></div>
+          <div style="flex:1;"><label class="field-label">False Label</label><input id="cfg-cond-flabel" class="input" type="text" value="${escapeHtml(cfg.elseLabel || 'READY')}"></div>
+        </div>
+        <div style="margin-top:8px;">
+          <label class="field-label">When TRUE → Run Action Type</label>
+          <select id="cfg-cond-ttype" class="input">
+            <option value="obs">OBS Action</option>
+            <option value="hotkey">Hotkey</option>
+            <option value="launch">Launch App</option>
+            <option value="mic_mute">Mic Mute Toggle</option>
+            <option value="notify">Windows Toast</option>
+          </select>
+          <input id="cfg-cond-targ" class="input" style="margin-top:4px;" type="text" placeholder="OBS action / Hotkey / App" value="${escapeHtml((cfg.thenAction.config && (cfg.thenAction.config.action || cfg.thenAction.config.keys || cfg.thenAction.config.target || cfg.thenAction.config.text)) || '')}">
+        </div>
+        <div style="margin-top:8px;">
+          <label class="field-label">When FALSE → Run Action Type</label>
+          <select id="cfg-cond-ftype" class="input">
+            <option value="obs">OBS Action</option>
+            <option value="hotkey">Hotkey</option>
+            <option value="launch">Launch App</option>
+            <option value="mic_mute">Mic Mute Toggle</option>
+            <option value="notify">Windows Toast</option>
+          </select>
+          <input id="cfg-cond-farg" class="input" style="margin-top:4px;" type="text" placeholder="OBS action / Hotkey / App" value="${escapeHtml((cfg.elseAction.config && (cfg.elseAction.config.action || cfg.elseAction.config.keys || cfg.elseAction.config.target || cfg.elseAction.config.text)) || '')}">
+        </div>
+      `;
+      $('cfg-cond').value = cfg.condition || 'obs_streaming';
+      $('cfg-cond-ttype').value = cfg.thenAction.type || 'obs';
+      $('cfg-cond-ftype').value = cfg.elseAction.type || 'obs';
+      const drawCondExtra = () => {
+        const ex = $('cfg-cond-extra');
+        const c = $('cfg-cond').value;
+        if (c === 'app_running') {
+          ex.innerHTML = `<label class="field-label">Process Name (e.g. obs64, spotify)</label><input id="cfg-cond-proc" class="input" type="text" value="${escapeHtml(cfg.processName || 'obs64')}">`;
+          bindInput('cfg-cond-proc', 'processName');
+        } else if (c === 'time_range') {
+          ex.innerHTML = `<div class="row-gap"><input id="cfg-cond-from" class="input" type="time" value="${escapeHtml(cfg.fromTime || '09:00')}"><input id="cfg-cond-to" class="input" type="time" value="${escapeHtml(cfg.toTime || '17:00')}"></div>`;
+          bindInput('cfg-cond-from', 'fromTime');
+          bindInput('cfg-cond-to', 'toTime');
+        } else {
+          ex.innerHTML = '';
+        }
+      };
+      drawCondExtra();
+      $('cfg-cond').onchange = () => { cfg.condition = $('cfg-cond').value; drawCondExtra(); scheduleSave(); };
+      bindInput('cfg-cond-tlabel', 'thenLabel');
+      bindInput('cfg-cond-flabel', 'elseLabel');
+      const syncBranch = (branchObj, typeSelId, argInpId) => {
+        const t = $(typeSelId).value;
+        const v = $(argInpId).value;
+        branchObj.type = t;
+        branchObj.config = t === 'obs' ? { action: v || 'toggle_stream' }
+          : t === 'hotkey' ? { keys: v || 'F9' }
+          : t === 'launch' ? { target: v || 'obs64' }
+          : t === 'notify' ? { title: 'Stream Deck', text: v || 'Triggered' }
+          : {};
+        scheduleSave();
+      };
+      $('cfg-cond-ttype').onchange = () => syncBranch(cfg.thenAction, 'cfg-cond-ttype', 'cfg-cond-targ');
+      $('cfg-cond-targ').oninput = () => syncBranch(cfg.thenAction, 'cfg-cond-ttype', 'cfg-cond-targ');
+      $('cfg-cond-ftype').onchange = () => syncBranch(cfg.elseAction, 'cfg-cond-ftype', 'cfg-cond-farg');
+      $('cfg-cond-farg').oninput = () => syncBranch(cfg.elseAction, 'cfg-cond-ftype', 'cfg-cond-farg');
     } else if (btn.type === 'widget') {
       area.innerHTML = `
         <label class="field-label">Live Widget</label>
         <select id="cfg-wid" class="input">
           <option value="sys_monitor">PC CPU % &amp; RAM % Monitor</option>
           <option value="pc_vitals">PC Vitals (CPU + GPU + RAM + Disk)</option>
+          <option value="telemetry_strip">Live HWiNFO / GPU / Temp / Net Sensors</option>
           <option value="clock">Clock &amp; Date</option>
           <option value="now_playing">Live Now Playing (Album Art + Track)</option>
           <option value="live_fetch">Live Counter / Smart Home JSON Fetch</option>
@@ -1262,7 +1342,22 @@
           appvol_discord_mute: { label: 'Mute Discord', icon: 'mic_off', color: '#5865f2', type: 'app_volume', config: { processName: 'discord', action: 'mute' } },
           mic_mute: { label: 'Mic Mute', icon: 'mic', color: '#ef4444', type: 'mic_mute', config: {} },
           audio_out_picker: { label: 'Audio Out', icon: 'headphones', color: '#06b6d4', type: 'audio_output', config: { action: 'picker', deviceName: '' } },
+          wid_telemetry: { label: 'PC Sensors', icon: 'activity', color: '#06b6d4', type: 'widget', config: { widget: 'telemetry_strip' }, colSpan: 2 },
           wid_pc_vitals: { label: 'PC Vitals', icon: 'cpu', color: '#10b981', type: 'widget', config: { widget: 'pc_vitals' }, colSpan: 2 },
+          cond_obs_live: {
+            label: 'Go Live / End',
+            icon: 'radio',
+            color: '#ef4444',
+            type: 'conditional',
+            colSpan: 2,
+            config: {
+              condition: 'obs_streaming',
+              thenLabel: 'END STREAM',
+              elseLabel: 'GO LIVE',
+              thenAction: { type: 'obs', config: { action: 'stop_stream' } },
+              elseAction: { type: 'obs', config: { action: 'start_stream' } },
+            },
+          },
           wid_live_fetch: { label: 'GitHub Stars', icon: 'star', color: '#eab308', type: 'widget', config: { widget: 'live_fetch', url: 'https://api.github.com/repos/Not-MTN/Stream-Deck', path: 'stargazers_count', unit: 'Stars' } },
           dial_pc_vol: { label: 'Master Dial', icon: 'sliders', color: '#6366f1', type: 'dial', config: { mode: 'pc_volume', step: 5, unit: '%' } },
           dial_scroll: { label: 'Timeline Dial', icon: 'rotate_cw', color: '#0ea5e9', type: 'dial', config: { mode: 'scroll', step: 4, unit: '' } },
@@ -1301,7 +1396,7 @@
     });
 
     const refreshIcons = () => {
-      renderIconPicker(btn.icon, $('icon-search').value, (icon) => {
+      renderIconPicker(btn.icon, $('icon-search').value, $('icon-cat') ? $('icon-cat').value : 'all', (icon) => {
         btn.icon = icon;
         btn.image = '';
         scheduleSave();
@@ -1310,6 +1405,7 @@
       });
     };
     $('icon-search').oninput = refreshIcons;
+    if ($('icon-cat')) $('icon-cat').onchange = refreshIcons;
     refreshIcons();
 
     $('btn-clear-image').onclick = () => {
@@ -1322,44 +1418,9 @@
     $('inp-image-file').onchange = (e) => {
       const file = e.target.files[0];
       if (!file) return;
+      const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name || '');
       const reader = new FileReader();
-      reader.onload = async () => {
-        if (file.type === 'image/gif' || /\.gif$/i.test(file.name || '')) {
-          const res = await api('POST', '/api/icons', { dataUrl: reader.result });
-          if (res && res.ok && res.url) {
-            btn.image = res.url;
-            scheduleSave();
-            renderGrid();
-            showToast('Animated GIF applied!');
-          } else {
-            showToast((res && res.error) || 'GIF upload failed');
-          }
-          return;
-        }
-        const img = new Image();
-        img.onload = async () => {
-          const canvas = document.createElement('canvas');
-          canvas.width = 96;
-          canvas.height = 96;
-          const ctx = canvas.getContext('2d');
-          ctx.clearRect(0, 0, 96, 96);
-          const scale = Math.min(96 / img.width, 96 / img.height);
-          const w = img.width * scale;
-          const h = img.height * scale;
-          ctx.drawImage(img, (96 - w) / 2, (96 - h) / 2, w, h);
-          const dataUrl = canvas.toDataURL('image/png');
-          const res = await api('POST', '/api/icons', { dataUrl });
-          if (res && res.ok && res.url) {
-            btn.image = res.url;
-            scheduleSave();
-            renderGrid();
-            showToast('Custom image applied!');
-          } else {
-            showToast((res && res.error) || 'Upload failed');
-          }
-        };
-        img.src = reader.result;
-      };
+      reader.onload = () => openCropModal(reader.result, isGif, btn);
       reader.readAsDataURL(file);
       e.target.value = '';
     };
@@ -1458,12 +1519,44 @@
 
     const decks = appState.clients.filter((c) => c.role === 'deck');
     $('ed-client-count').textContent = `${decks.length} tablet / ${appState.clients.length} total`;
+    const pages = (appState.deck && appState.deck.pages) || [];
+    const profiles = (appState.deck && appState.deck.deviceProfiles) || {};
     $('clients-list').innerHTML = appState.clients
       .map((c) => {
         const bat = c.battery ? ` · ${c.battery.level}%${c.battery.charging ? '⚡' : ''}` : '';
-        return `<div class="client-pill"><span>${escapeHtml(c.deviceName)}${bat}</span><span class="muted">${escapeHtml(c.ip)}</span></div>`;
+        const dKey = c.deviceId || c.deviceName;
+        const prof = profiles[dKey] || {};
+        if (c.role !== 'deck') {
+          return `<div class="client-pill"><span>${escapeHtml(c.deviceName)}</span><span class="muted">${escapeHtml(c.ip)}</span></div>`;
+        }
+        const pageOpts = `<option value="">Default Page (Home)</option>` + pages.map((p) => `<option value="${escapeHtml(p.id)}"${prof.defaultPageId === p.id ? ' selected' : ''}>Start: ${escapeHtml(p.name)}</option>`).join('');
+        return `<div class="client-pill" style="flex-direction:column;align-items:stretch;gap:4px;">
+          <div style="display:flex;justify-content:space-between;"><span>${escapeHtml(c.deviceName)}${bat}</span><span class="muted">${escapeHtml(c.ip)}</span></div>
+          <div class="row-gap">
+            <select class="input dev-prof-page" data-dev-key="${escapeHtml(dKey)}" data-dev-name="${escapeHtml(c.deviceName)}" style="font-size:11px;padding:3px;">${pageOpts}</select>
+            <select class="input dev-prof-mode" data-dev-key="${escapeHtml(dKey)}" data-dev-name="${escapeHtml(c.deviceName)}" style="font-size:11px;padding:3px;width:82px;">
+              <option value="auto"${(prof.layoutMode || 'auto') === 'auto' ? ' selected' : ''}>Auto</option>
+              <option value="tablet"${prof.layoutMode === 'tablet' ? ' selected' : ''}>Tablet</option>
+              <option value="phone"${prof.layoutMode === 'phone' ? ' selected' : ''}>Phone</option>
+            </select>
+          </div>
+        </div>`;
       })
       .join('');
+    $('clients-list').querySelectorAll('.dev-prof-page, .dev-prof-mode').forEach((sel) => {
+      sel.onchange = async () => {
+        const key = sel.getAttribute('data-dev-key');
+        const name = sel.getAttribute('data-dev-name');
+        const row = sel.closest('.client-pill');
+        const defaultPageId = row.querySelector('.dev-prof-page').value;
+        const layoutMode = row.querySelector('.dev-prof-mode').value;
+        const r = await api('POST', '/api/devices/profile', { deviceKey: key, name, defaultPageId, layoutMode });
+        if (r && r.ok && r.deck) {
+          appState.deck = r.deck;
+          showToast(`Saved layout for ${name}`);
+        }
+      };
+    });
   }
 
   function renderLogs() {
@@ -1775,6 +1868,7 @@
     $('set-autodim').checked = Boolean(s.autoDimOnLock);
     $('set-swipelock').checked = Boolean(s.swipeLocked);
     $('set-screensaver').value = s.screensaverMinutes || 0;
+    if ($('set-screensaver-mode')) $('set-screensaver-mode').value = s.screensaverMode || 'clock_media';
     $('set-pin').value = '';
     delete appState.deck.settings._clearPin;
     $('btn-clear-pin').onclick = () => {
@@ -1802,6 +1896,7 @@
     s.autoDimOnLock = $('set-autodim').checked;
     s.swipeLocked = $('set-swipelock').checked;
     s.screensaverMinutes = parseInt($('set-screensaver').value, 10) || 0;
+    if ($('set-screensaver-mode')) s.screensaverMode = $('set-screensaver-mode').value;
     const pinVal = $('set-pin').value.trim();
     if (pinVal) s.pin = pinVal;
     else if (s._clearPin) s.pin = '';
@@ -2252,6 +2347,120 @@
       $('btn-dup-btn').click();
     }
   });
+
+  function openCropModal(dataUrl, isGif, btn) {
+    const modal = $('modal-cropper');
+    const canvas = $('crop-canvas');
+    const zoomEl = $('crop-zoom');
+    const keepGifBtn = $('crop-keep-gif');
+    if (!modal || !canvas) return;
+    modal.style.display = 'flex';
+    keepGifBtn.style.display = isGif ? 'inline-flex' : 'none';
+
+    const ctx = canvas.getContext('2d');
+    const img = new Image();
+    let zoom = 1;
+    let ox = 0;
+    let oy = 0;
+    let dragging = false;
+    let lx = 0;
+    let ly = 0;
+
+    const draw = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const baseScale = Math.max(canvas.width / img.width, canvas.height / img.height);
+      const s = baseScale * zoom;
+      const w = img.width * s;
+      const h = img.height * s;
+      ctx.drawImage(img, (canvas.width - w) / 2 + ox, (canvas.height - h) / 2 + oy, w, h);
+    };
+
+    img.onload = () => { zoomEl.value = '1'; zoom = 1; ox = 0; oy = 0; draw(); };
+    img.src = dataUrl;
+
+    zoomEl.oninput = () => { zoom = parseFloat(zoomEl.value) || 1; draw(); };
+    canvas.onpointerdown = (e) => { dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); };
+    canvas.onpointermove = (e) => {
+      if (!dragging) return;
+      ox += e.clientX - lx;
+      oy += e.clientY - ly;
+      lx = e.clientX;
+      ly = e.clientY;
+      draw();
+    };
+    canvas.onpointerup = () => { dragging = false; };
+
+    keepGifBtn.onclick = async () => {
+      const res = await api('POST', '/api/icons', { dataUrl });
+      if (res && res.ok && res.url) {
+        btn.image = res.url;
+        scheduleSave();
+        renderGrid();
+        modal.style.display = 'none';
+        showToast('Animated GIF applied!');
+      } else {
+        showToast((res && res.error) || 'GIF upload failed');
+      }
+    };
+
+    $('crop-save').onclick = async () => {
+      const out = document.createElement('canvas');
+      out.width = 192;
+      out.height = 192;
+      out.getContext('2d').drawImage(canvas, 0, 0, 192, 192);
+      const croppedUrl = out.toDataURL('image/png');
+      const res = await api('POST', '/api/icons', { dataUrl: croppedUrl });
+      if (res && res.ok && res.url) {
+        btn.image = res.url;
+        scheduleSave();
+        renderGrid();
+        modal.style.display = 'none';
+        showToast('Cropped icon saved!');
+      } else {
+        showToast((res && res.error) || 'Upload failed');
+      }
+    };
+  }
+
+  if ($('btn-packs')) {
+    $('btn-packs').onclick = async () => {
+      $('modal-packs').style.display = 'flex';
+      $('packs-list').innerHTML = '<div class="muted">Loading packs...</div>';
+      const data = await api('GET', '/api/packs');
+      const packs = (data && data.packs) || [];
+      $('packs-list').innerHTML = packs.map((p) => `
+        <div class="guide-card" style="padding:14px;border:1px solid #243044;border-radius:12px;background:#0e1420;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+          <div>
+            <div style="font-weight:700;font-size:15px;color:#f8fafc;">${escapeHtml(p.name)}</div>
+            <div class="muted" style="margin-top:2px;">by ${escapeHtml(p.author)} · ${p.page.buttons.length} buttons (${p.page.cols}×${p.page.rows})</div>
+            <p style="font-size:12px;color:#cbd5e1;margin:8px 0 0;">${escapeHtml(p.description)}</p>
+          </div>
+          <button class="btn btn-primary install-pack-btn" data-pack-id="${escapeHtml(p.id)}" type="button">Install Page Pack</button>
+        </div>
+      `).join('');
+      $('packs-list').querySelectorAll('.install-pack-btn').forEach((b) => {
+        b.onclick = async () => {
+          const pid = b.getAttribute('data-pack-id');
+          b.disabled = true;
+          b.textContent = 'Installing...';
+          const res = await api('POST', '/api/packs/install', { packId: pid });
+          if (res && res.ok && res.deck) {
+            appState.deck = res.deck;
+            appState.currentPageId = res.page.id;
+            appState.folderStack = [];
+            appState.selectedSlot = null;
+            renderAll();
+            $('modal-packs').style.display = 'none';
+            showToast(`Installed pack: ${res.page.name}!`);
+          } else {
+            b.disabled = false;
+            b.textContent = 'Install Page Pack';
+            showToast((res && res.error) || 'Install failed');
+          }
+        };
+      });
+    };
+  }
 
   init();
 })();

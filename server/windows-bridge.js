@@ -874,18 +874,85 @@ while ($true) {
                 $locked = [bool](Get-Process -Name 'LogonUI' -ErrorAction SilentlyContinue)
                 $res.pcLocked = $locked
                 $gpuPct = 0
+                $gpuTemp = 0
+                $cpuTemp = 0
+                $netDown = 0.0
+                $netUp = 0.0
                 try {
                     if (-not $script:LastGpuCheck -or ((Get-Date) - $script:LastGpuCheck).TotalSeconds -ge 4) {
                         $script:LastGpuCheck = Get-Date
-                        $c = Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage' -ErrorAction SilentlyContinue
-                        if ($c -and $c.CounterSamples) {
-                            $sum = ($c.CounterSamples | Measure-Object -Property CookedValue -Sum).Sum
-                            $script:LastGpuVal = [Math]::Min(100, [Math]::Round($sum))
+                        # 1. Try nvidia-smi for GPU % and Temp
+                        $nvCmd = Get-Command 'nvidia-smi.exe' -ErrorAction SilentlyContinue
+                        if (-not $nvCmd -and (Test-Path "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe")) {
+                            $nvCmd = @{ Source = "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe" }
+                        }
+                        if ($nvCmd) {
+                            $nvOut = & $nvCmd.Source --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+                            if ($nvOut -match '(\d+)\s*,\s*(\d+)') {
+                                $script:LastGpuVal = [int]$matches[1]
+                                $script:LastGpuTemp = [int]$matches[2]
+                            }
+                        } else {
+                            $c = Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage' -ErrorAction SilentlyContinue
+                            if ($c -and $c.CounterSamples) {
+                                $sum = ($c.CounterSamples | Measure-Object -Property CookedValue -Sum).Sum
+                                $script:LastGpuVal = [Math]::Min(100, [Math]::Round($sum))
+                            }
+                        }
+                        # 2. Try LibreHardwareMonitor / OpenHardwareMonitor WMI for CPU & GPU Temp
+                        foreach ($ns in @('root\LibreHardwareMonitor', 'root\OpenHardwareMonitor')) {
+                            $sensors = Get-CimInstance -Namespace $ns -ClassName Sensor -ErrorAction SilentlyContinue | Where-Object { $_.SensorType -eq 'Temperature' }
+                            if ($sensors) {
+                                $cpuS = $sensors | Where-Object { $_.Name -match 'CPU Package|Core|Tctl|Tdie' } | Select-Object -First 1
+                                if ($cpuS -and $cpuS.Value) { $script:LastCpuTemp = [Math]::Round([double]$cpuS.Value) }
+                                $gpuS = $sensors | Where-Object { $_.Name -match 'GPU Core|GPU' } | Select-Object -First 1
+                                if ($gpuS -and $gpuS.Value -and -not $script:LastGpuTemp) { $script:LastGpuTemp = [Math]::Round([double]$gpuS.Value) }
+                                break
+                            }
+                        }
+                        # 3. Try HWiNFO shared/gadget registry if active
+                        if (-not $script:LastCpuTemp -and (Test-Path 'HKCU:\Software\HWiNFO64\VSB')) {
+                            $hwProps = Get-ItemProperty -Path 'HKCU:\Software\HWiNFO64\VSB' -ErrorAction SilentlyContinue
+                            if ($hwProps) {
+                                foreach ($p in $hwProps.PSObject.Properties) {
+                                    if ($p.Name -like 'Label*' -and ([string]$p.Value -match 'CPU|Tctl|Package')) {
+                                        $idx = $p.Name -replace 'Label',''
+                                        $val = $hwProps."ValueRaw$idx"
+                                        if ($val) { $script:LastCpuTemp = [Math]::Round([double]($val -replace '[^0-9\.]','')); break }
+                                    }
+                                }
+                            }
+                        }
+                        # 4. Fallback ACPI Thermal Zone for CPU temp
+                        if (-not $script:LastCpuTemp) {
+                            $tz = Get-CimInstance -Namespace 'root\WMI' -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | Select-Object -First 1
+                            if ($tz -and $tz.CurrentTemperature) {
+                                $script:LastCpuTemp = [Math]::Round(($tz.CurrentTemperature / 10.0) - 273.15)
+                            }
+                        }
+                        # 5. Network throughput Mbps
+                        $nic = Get-CimInstance -ClassName Win32_PerfFormattedData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue |
+                            Sort-Object -Property BytesTotalPersec -Descending | Select-Object -First 1
+                        if ($nic) {
+                            $script:LastNetDown = [Math]::Round(($nic.BytesReceivedPersec * 8) / 1000000.0, 1)
+                            $script:LastNetUp = [Math]::Round(($nic.BytesSentPersec * 8) / 1000000.0, 1)
                         }
                     }
                     $gpuPct = [int]$script:LastGpuVal
+                    $gpuTemp = [int]$script:LastGpuTemp
+                    $cpuTemp = [int]$script:LastCpuTemp
+                    $netDown = [double]$script:LastNetDown
+                    $netUp = [double]$script:LastNetUp
                 } catch {}
                 $res.gpuPercent = $gpuPct
+                $res.gpuTemp = $gpuTemp
+                $res.cpuTemp = $cpuTemp
+                $res.netDownMbps = $netDown
+                $res.netUpMbps = $netUp
+            }
+            'proc_running' {
+                $pname = ([string]$req.name) -replace '\.exe$',''
+                $res.running = [bool](Get-Process -Name $pname -ErrorAction SilentlyContinue | Select-Object -First 1)
             }
             'notify' {
                 $ni = New-Object System.Windows.Forms.NotifyIcon
@@ -1266,9 +1333,28 @@ class OSBridge {
 
   async getPcExtra() {
     if (!this.isWindows) {
-      return { ok: true, simulated: true, pcLocked: false, gpuPercent: 18 };
+      return {
+        ok: true,
+        simulated: true,
+        pcLocked: false,
+        gpuPercent: 22,
+        cpuTemp: 54,
+        gpuTemp: 49,
+        netDownMbps: 14.2,
+        netUpMbps: 3.8,
+      };
     }
-    return this._sendWorker({ op: 'pc_extra' }, 1800);
+    return this._sendWorker({ op: 'pc_extra' }, 2000);
+  }
+
+  async isProcessRunning(name) {
+    if (!name) return false;
+    if (!this.isWindows) {
+      const n = String(name).toLowerCase();
+      return n.includes('spotify') || n.includes('obs');
+    }
+    const res = await this._sendWorker({ op: 'proc_running', name: String(name) }, 1500);
+    return Boolean(res && res.running);
   }
 
   async listInstalledApps() {

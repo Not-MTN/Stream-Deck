@@ -143,12 +143,25 @@
     </div>
   </div>
 
-  <!-- OLED Screensaver / Dimmer Overlay -->
+  <!-- OLED Screensaver / Always-On Desk Clock + Media Frame -->
   <div id="dim-overlay" class="dim-overlay" style="display:none;">
     <div id="dim-box" class="dim-box">
       <div id="dim-clock" class="dim-clock">00:00</div>
+      <div id="dim-date" class="dim-date"></div>
       <div id="dim-stats" class="dim-stats">CPU --% · RAM --%</div>
-      <div class="dim-hint">Tap anywhere to wake</div>
+      <div id="dim-media" class="dim-media" style="display:none;">
+        <img id="dim-art" class="dim-art" src="" alt="" style="display:none;">
+        <div class="dim-track-info">
+          <div id="dim-track" class="dim-track">Nothing Playing</div>
+          <div id="dim-artist" class="dim-artist">Media</div>
+        </div>
+        <div class="dim-media-btns">
+          <button id="dim-prev" class="icon-btn" type="button">Prev</button>
+          <button id="dim-play" class="icon-btn" type="button">Play/Pause</button>
+          <button id="dim-next" class="icon-btn" type="button">Next</button>
+        </div>
+      </div>
+      <div class="dim-hint">Tap background to wake</div>
     </div>
   </div>
 

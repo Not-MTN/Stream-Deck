@@ -1,11 +1,13 @@
 package com.streamdeck.tab;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.DhcpInfo;
 import android.net.wifi.WifiManager;
@@ -52,6 +54,8 @@ public class MainActivity extends Activity {
     private static final String KEY_SAVED_PCS = "saved_pcs";
     private static final int DEFAULT_PORT = 8420;
     private static final int DISCOVERY_PORT = 8421;
+    private static final int REQ_CAMERA_QR = 9001;
+    private static final int REQ_SCAN_QR = 9002;
 
     private WebView webView;
     private PowerManager.WakeLock wakeLock;
@@ -562,6 +566,7 @@ public class MainActivity extends Activity {
                 (savedHtml.length() > 0 ? "<div class='pcs'>" + savedHtml.toString() + "</div>" : "") +
                 "<input id='u' type='text' value=\"" + safeSaved + "\" placeholder='192.168.1.8 or just last number (e.g. 8)'>" +
                 "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect to PC</button>" +
+                "<button style='background:#7c3aed;' onclick=\"AndroidBridge.startQrScan()\">Scan QR Code (Camera)</button>" +
                 "<button class='grn' id='scanBtn' onclick=\"this.textContent='Scanning Wi-Fi...';AndroidBridge.scanSubnet()\">Scan Wi-Fi Network for PC</button>" +
                 "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Retry USB / Auto-Discover</button>" +
                 "<div class='err'>" + safeErr + "</div></div></body></html>";
@@ -715,6 +720,53 @@ public class MainActivity extends Activity {
                     showConnectionSetup("");
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void startQrScan() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                            checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_QR);
+                        return;
+                    }
+                    launchQrScanner();
+                }
+            });
+        }
+    }
+
+    private void launchQrScanner() {
+        try {
+            Intent i = new Intent(this, QrScanActivity.class);
+            startActivityForResult(i, REQ_SCAN_QR);
+        } catch (Exception e) {
+            showConnectionSetup("Could not open camera QR scanner: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CAMERA_QR) {
+            if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                launchQrScanner();
+            } else {
+                showConnectionSetup("Camera permission denied. Type your PC IP or tap Scan Wi-Fi instead.");
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SCAN_QR && resultCode == RESULT_OK && data != null) {
+            String qrText = data.getStringExtra("qr_text");
+            if (qrText != null && !qrText.trim().isEmpty()) {
+                new AndroidBridge().connectUrl(qrText.trim());
+            }
         }
     }
 }

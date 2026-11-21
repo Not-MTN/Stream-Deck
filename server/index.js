@@ -66,6 +66,7 @@ function createApp(opts = {}) {
     const list = Array.from(wss.clients).map((c) => ({
       id: c.id,
       role: c.role,
+      deviceId: c.deviceId || '',
       deviceName: c.deviceName,
       ip: c.ip,
       battery: c.battery || null,
@@ -79,6 +80,7 @@ function createApp(opts = {}) {
     store,
     bridge,
     obs,
+    getLiveState: () => ({ muted: currentVolume.muted, micMuted: currentMicMuted }),
     onLog: (logEntry) => {
       wss.broadcast({ type: 'log', entry: logEntry }, (c) => c.role === 'editor');
     },
@@ -110,7 +112,14 @@ function createApp(opts = {}) {
 
   function buildFullState(forEditor = false) {
     return {
-      stats: { ...getSystemStats(), gpuPercent: currentPcExtra.gpuPercent || 0 },
+      stats: {
+        ...getSystemStats(),
+        gpuPercent: currentPcExtra.gpuPercent || 0,
+        cpuTemp: currentPcExtra.cpuTemp || 0,
+        gpuTemp: currentPcExtra.gpuTemp || 0,
+        netDownMbps: currentPcExtra.netDownMbps || 0,
+        netUpMbps: currentPcExtra.netUpMbps || 0,
+      },
       volume: currentVolume.volume,
       muted: currentVolume.muted,
       micMuted: currentMicMuted,
@@ -146,8 +155,19 @@ function createApp(opts = {}) {
         currentMicMuted = mic.micMuted;
       }
       if (ex && ex.ok) {
-        currentPcExtra = { pcLocked: Boolean(ex.pcLocked), gpuPercent: ex.gpuPercent || 0 };
+        currentPcExtra = {
+          pcLocked: Boolean(ex.pcLocked),
+          gpuPercent: ex.gpuPercent || 0,
+          cpuTemp: ex.cpuTemp || 0,
+          gpuTemp: ex.gpuTemp || 0,
+          netDownMbps: ex.netDownMbps || 0,
+          netUpMbps: ex.netUpMbps || 0,
+        };
         stats.gpuPercent = currentPcExtra.gpuPercent;
+        stats.cpuTemp = currentPcExtra.cpuTemp;
+        stats.gpuTemp = currentPcExtra.gpuTemp;
+        stats.netDownMbps = currentPcExtra.netDownMbps;
+        stats.netUpMbps = currentPcExtra.netUpMbps;
         if (store.deck.settings && store.deck.settings.autoDimOnLock && currentPcExtra.pcLocked && !lastPcLocked) {
           wss.broadcast({ type: 'pc_locked', locked: true }, (c) => c.role === 'deck' && !c.dimmed);
         }
@@ -233,6 +253,7 @@ function createApp(opts = {}) {
 
       if (msg.type === 'hello') {
         client.role = msg.role === 'editor' ? 'editor' : 'deck';
+        client.deviceId = String(msg.deviceId || '').slice(0, 48);
         client.deviceName = String(msg.deviceName || (client.role === 'editor' ? 'PC Editor' : 'Tablet')).slice(0, 40);
         if (!pinRequired || msg.role === 'editor' || isAuthorized(client.req, msg.token || msg.pin)) {
           client.authenticated = true;
@@ -607,6 +628,26 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           const tplId = pathname.replace('/api/templates/', '');
           const page = store.addPageFromTemplate(tplId);
           if (!page) return sendJson(res, 404, { ok: false, error: 'Template not found' });
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, page, deck: sanitized });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/devices/profile') {
+          const body = await readJsonBody(req);
+          const profile = store.setDeviceProfile(body.deviceKey, body);
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, profile, deck: sanitized });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/packs') {
+          return sendJson(res, 200, { packs: store.getCommunityPacks() });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/packs/install') {
+          const body = await readJsonBody(req);
+          const page = store.installCommunityPack(body.packId);
           const sanitized = sanitizeDeckForDeckClient();
           wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
           return sendJson(res, 200, { ok: true, page, deck: sanitized });

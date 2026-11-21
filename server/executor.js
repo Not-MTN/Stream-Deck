@@ -58,12 +58,13 @@ function sleep(ms) {
 }
 
 class ActionExecutor {
-  constructor({ store, bridge, obs, onLog, onStateChange }) {
+  constructor({ store, bridge, obs, onLog, onStateChange, getLiveState }) {
     this.store = store;
     this.bridge = bridge;
     this.obs = obs;
     this.onLog = onLog || (() => {});
     this.onStateChange = onStateChange || (() => {});
+    this.getLiveState = getLiveState || (() => ({}));
     this.logs = [];
   }
 
@@ -259,6 +260,35 @@ class ActionExecutor {
           return this.bridge.sendHotkey(keys);
         }
         return { ok: true, message: `Dial (${dir})` };
+      }
+
+      case 'conditional': {
+        const cond = config.condition || 'obs_streaming';
+        const obsSt = this.obs ? this.obs.getState() : {};
+        const live = this.getLiveState() || {};
+        let matched = false;
+        if (cond === 'obs_streaming') matched = Boolean(obsSt.streaming);
+        else if (cond === 'obs_recording') matched = Boolean(obsSt.recording);
+        else if (cond === 'pc_muted') matched = Boolean(live.muted);
+        else if (cond === 'mic_muted') matched = Boolean(live.micMuted);
+        else if (cond === 'app_running') matched = await this.bridge.isProcessRunning(config.processName || '');
+        else if (cond === 'time_range') {
+          const now = new Date();
+          const curM = now.getHours() * 60 + now.getMinutes();
+          const toMin = (s) => {
+            const p = String(s || '00:00').split(':');
+            return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
+          };
+          const a = toMin(config.fromTime || '09:00');
+          const b = toMin(config.toTime || '17:00');
+          matched = a <= b ? (curM >= a && curM <= b) : (curM >= a || curM <= b);
+        }
+        const branch = matched ? config.thenAction : config.elseAction;
+        if (!branch || !branch.type) {
+          return { ok: true, conditionMatched: matched, message: `Condition (${cond}): ${matched ? 'TRUE' : 'FALSE'} (no action)` };
+        }
+        const subRes = await this.executeAction(branch.type, branch.config || {}, button);
+        return { ...subRes, conditionMatched: matched, branch: matched ? 'then' : 'else' };
       }
 
       case 'toggle': {
