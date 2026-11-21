@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.hardware.Camera;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -103,7 +104,17 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
                 params.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
                 camera.setParameters(params);
             }
-            camera.setDisplayOrientation(90);
+            Camera.CameraInfo info = new Camera.CameraInfo();
+            Camera.getCameraInfo(0, info);
+            int rotation = getWindowManager().getDefaultDisplay().getRotation();
+            int degrees = 0;
+            if (rotation == Surface.ROTATION_90) degrees = 90;
+            else if (rotation == Surface.ROTATION_180) degrees = 180;
+            else if (rotation == Surface.ROTATION_270) degrees = 270;
+            int displayOrientation = (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT)
+                    ? (360 - ((info.orientation + degrees) % 360)) % 360
+                    : (info.orientation - degrees + 360) % 360;
+            camera.setDisplayOrientation(displayOrientation);
             camera.setPreviewDisplay(holder);
             camera.setPreviewCallback(this);
             camera.startPreview();
