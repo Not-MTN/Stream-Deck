@@ -146,6 +146,7 @@ class DeckStore {
         soundFeedback: false,
         screensaverMinutes: 0,
         autoSwitchEnabled: false,
+        autoDimOnLock: false,
         obs: {
           enabled: false,
           url: 'ws://127.0.0.1:4455',
@@ -168,30 +169,43 @@ class DeckStore {
       autoSwitchMatch: String(p.autoSwitchMatch || ''),
       cols: Math.max(1, Math.min(8, parseInt(p.cols, 10) || 4)),
       rows: Math.max(1, Math.min(6, parseInt(p.rows, 10) || 3)),
-      buttons: Array.isArray(p.buttons)
-        ? p.buttons.map((b, bIdx) => ({
-            id: String(b.id || `btn-${Date.now()}-${bIdx}`),
-            slot: parseInt(b.slot, 10) || 0,
-            label: String(b.label || 'Button'),
-            icon: String(b.icon || 'zap'),
-            image: b.image ? String(b.image) : '',
-            color: String(b.color || '#3b82f6'),
-            type: String(b.type || 'hotkey'),
-            config: b.config && typeof b.config === 'object' ? b.config : {},
-            holdAction:
-              b.holdAction && b.holdAction.type
-                ? {
-                    type: String(b.holdAction.type),
-                    config: b.holdAction.config && typeof b.holdAction.config === 'object' ? b.holdAction.config : {},
-                  }
-                : null,
-          }))
-        : [],
+      buttons: this._normalizeButtons(p.buttons),
     }));
     if (out.pages.length === 0) {
       out.pages.push({ id: 'home', name: 'Home', icon: 'home', cols: 4, rows: 3, buttons: [] });
     }
     return out;
+  }
+
+  _normalizeButtons(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map((b, bIdx) => {
+      const cfg = b.config && typeof b.config === 'object' ? { ...b.config } : {};
+      if (String(b.type) === 'folder') {
+        cfg.cols = Math.max(2, Math.min(8, parseInt(cfg.cols, 10) || 4));
+        cfg.rows = Math.max(2, Math.min(6, parseInt(cfg.rows, 10) || 3));
+        cfg.buttons = this._normalizeButtons(cfg.buttons);
+      }
+      return {
+        id: String(b.id || `btn-${Date.now()}-${bIdx}`),
+        slot: parseInt(b.slot, 10) || 0,
+        colSpan: Math.max(1, Math.min(2, parseInt(b.colSpan, 10) || 1)),
+        rowSpan: Math.max(1, Math.min(2, parseInt(b.rowSpan, 10) || 1)),
+        label: String(b.label || 'Button'),
+        icon: String(b.icon || 'zap'),
+        image: b.image ? String(b.image) : '',
+        color: String(b.color || '#3b82f6'),
+        type: String(b.type || 'hotkey'),
+        config: cfg,
+        holdAction:
+          b.holdAction && b.holdAction.type
+            ? {
+                type: String(b.holdAction.type),
+                config: b.holdAction.config && typeof b.holdAction.config === 'object' ? b.holdAction.config : {},
+              }
+            : null,
+      };
+    });
   }
 
   save(nextDeck) {
@@ -225,10 +239,19 @@ class DeckStore {
   }
 
   findButton(buttonId) {
-    for (const page of this.deck.pages) {
-      for (const btn of page.buttons) {
-        if (btn.id === buttonId) return { page, button: btn };
+    const search = (btns) => {
+      for (const btn of btns || []) {
+        if (btn.id === buttonId) return btn;
+        if (btn.type === 'folder' && btn.config && Array.isArray(btn.config.buttons)) {
+          const hit = search(btn.config.buttons);
+          if (hit) return hit;
+        }
       }
+      return null;
+    };
+    for (const page of this.deck.pages) {
+      const hit = search(page.buttons);
+      if (hit) return { page, button: hit };
     }
     return null;
   }
@@ -270,8 +293,8 @@ class DeckStore {
     if (!match) return null;
     const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
     const buf = Buffer.from(match[2], 'base64');
-    if (buf.length > 256 * 1024) {
-      throw new Error('Image too large (max 256 KB)');
+    if (buf.length > 1024 * 1024) {
+      throw new Error('Image/GIF too large (max 1 MB)');
     }
     if (!fs.existsSync(ICONS_DIR)) fs.mkdirSync(ICONS_DIR, { recursive: true });
     const filename = `ico-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.${ext}`;

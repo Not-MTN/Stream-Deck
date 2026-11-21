@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const os = require('os');
 
 let prevCpuTimes = null;
@@ -43,10 +44,12 @@ function getLanAddresses(port) {
         const lower = name.toLowerCase();
         // Prioritize Wi-Fi / WLAN / Ethernet over virtual adapters (WSL, Hyper-V, VirtualBox, Docker)
         let priority = 50;
-        if (lower.includes('wi-fi') || lower.includes('wifi') || lower.includes('wlan')) {
+        if (lower.includes('wi-fi') || lower.includes('wifi') || lower.includes('wlan') || lower.includes('wireless')) {
           priority = 100;
         } else if (lower.includes('ethernet') || lower.includes('eth') || lower.includes('en')) {
           priority = 80;
+        } else if (lower.includes('rndis') || lower.includes('tether') || lower.includes('cellular')) {
+          priority = 35;
         }
         if (
           addr.address.startsWith('169.254.') ||
@@ -72,16 +75,32 @@ function getLanAddresses(port) {
   return list;
 }
 
+function getDiskPercent() {
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const rootPath = process.platform === 'win32' ? (process.env.SystemDrive || 'C:') + '\\' : '/';
+      const st = fs.statfsSync(rootPath);
+      if (st && st.blocks > 0) {
+        const used = st.blocks - st.bfree;
+        return Math.max(0, Math.min(100, Math.round((used / st.blocks) * 100)));
+      }
+    }
+  } catch (_) {}
+  return 0;
+}
+
 function getSystemStats() {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
   const usedMem = totalMem - freeMem;
   const memPercent = Math.round((usedMem / totalMem) * 100);
   const cpuPercent = getCpuPercent();
+  const diskPercent = getDiskPercent();
 
   return {
     cpuPercent,
     memPercent,
+    diskPercent,
     usedMemGB: +(usedMem / (1024 ** 3)).toFixed(1),
     totalMemGB: +(totalMem / (1024 ** 3)).toFixed(1),
     uptimeSec: Math.floor(os.uptime()),

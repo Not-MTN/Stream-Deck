@@ -40,7 +40,10 @@ function createApp(opts = {}) {
   const validTokens = new Set();
 
   let currentVolume = { volume: 65, muted: false };
-  let currentMediaInfo = { title: '', artist: '', app: '' };
+  let currentMicMuted = false;
+  let currentMediaInfo = { title: '', artist: '', album: '', app: '', playing: false, thumbnail: '' };
+  let currentPcExtra = { pcLocked: false, gpuPercent: 0 };
+  let lastPcLocked = false;
   let lastAutoSwitchedPageId = null;
 
   // Sync OBS config from loaded deck
@@ -106,9 +109,10 @@ function createApp(opts = {}) {
 
   function buildFullState(forEditor = false) {
     return {
-      stats: getSystemStats(),
+      stats: { ...getSystemStats(), gpuPercent: currentPcExtra.gpuPercent || 0 },
       volume: currentVolume.volume,
       muted: currentVolume.muted,
+      micMuted: currentMicMuted,
       mediaInfo: currentMediaInfo,
       obs: obs.getState(),
       toggleStates: store.toggleStates,
@@ -116,22 +120,45 @@ function createApp(opts = {}) {
     };
   }
 
-  // Periodic lightweight stats + Now Playing push (only when awake clients are connected — saves tablet radio/CPU energy)
+  // Periodic lightweight stats + Now Playing + Mic Mute + Lock check (only when awake clients are connected)
   const statsTimer = setInterval(async () => {
     const awakeClients = Array.from(wss.clients).filter((c) => !c.dimmed);
     if (awakeClients.length === 0) return;
     const stats = getSystemStats();
     try {
-      const m = await bridge.getMediaInfo();
+      const [m, mic, ex] = await Promise.all([
+        bridge.getMediaInfo().catch(() => null),
+        bridge.getMicMute().catch(() => null),
+        bridge.getPcExtra().catch(() => null),
+      ]);
       if (m && m.ok) {
         currentMediaInfo = {
           title: m.title || '',
           artist: m.artist || '',
+          album: m.album || '',
           app: m.app || '',
+          playing: Boolean(m.playing),
+          thumbnail: m.thumbnail || '',
         };
       }
+      if (mic && typeof mic.micMuted === 'boolean') {
+        currentMicMuted = mic.micMuted;
+      }
+      if (ex && ex.ok) {
+        currentPcExtra = { pcLocked: Boolean(ex.pcLocked), gpuPercent: ex.gpuPercent || 0 };
+        stats.gpuPercent = currentPcExtra.gpuPercent;
+        if (store.deck.settings && store.deck.settings.autoDimOnLock && currentPcExtra.pcLocked && !lastPcLocked) {
+          wss.broadcast({ type: 'pc_locked', locked: true }, (c) => c.role === 'deck' && !c.dimmed);
+        }
+        lastPcLocked = currentPcExtra.pcLocked;
+      }
     } catch (_) {}
-    wss.broadcast({ type: 'stats', stats, mediaInfo: currentMediaInfo }, (c) => !c.dimmed);
+    wss.broadcast({
+      type: 'stats',
+      stats,
+      mediaInfo: currentMediaInfo,
+      micMuted: currentMicMuted,
+    }, (c) => !c.dimmed);
   }, 3000);
   if (statsTimer.unref) statsTimer.unref();
 
@@ -278,6 +305,23 @@ function createApp(opts = {}) {
           currentVolume = { volume: res.volume, muted: Boolean(res.muted) };
           wss.broadcast({ type: 'state', volume: currentVolume.volume, muted: currentVolume.muted });
         }
+        return;
+      }
+
+      if (msg.type === 'mouse') {
+        await bridge.mouseControl(msg);
+        return;
+      }
+
+      if (msg.type === 'clipboard_get') {
+        const r = await bridge.getClipboard();
+        client.send({ type: 'clipboard', requestId: msg.requestId, text: (r && r.text) || '' });
+        return;
+      }
+
+      if (msg.type === 'clipboard_set') {
+        const r = await bridge.setClipboard(msg.text || '');
+        client.send({ type: 'result', requestId: msg.requestId, ...r });
       }
     });
   });
@@ -536,6 +580,71 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
         if (req.method === 'GET' && pathname === '/api/windows/apps') {
           const appsRes = await bridge.listInstalledApps();
           return sendJson(res, 200, appsRes);
+        }
+
+        if (req.method === 'GET' && pathname === '/api/windows/audio-devices') {
+          const devRes = await bridge.listAudioDevices();
+          return sendJson(res, 200, devRes);
+        }
+
+        if (req.method === 'GET' && pathname === '/api/clipboard') {
+          const clip = await bridge.getClipboard();
+          return sendJson(res, 200, clip);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/clipboard') {
+          const body = await readJsonBody(req);
+          const clip = await bridge.setClipboard(body.text || '');
+          return sendJson(res, 200, clip);
+        }
+
+        if (req.method === 'GET' && pathname === '/api/network/diagnose') {
+          const addr = server.address();
+          const activePort = (addr && addr.port) || PORT;
+          const lanAddresses = getLanAddresses(activePort);
+          let firewallOk = true;
+          let firewallDetail = 'Non-Windows host';
+          if (process.platform === 'win32') {
+            const fw = await bridge.runShell('netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (TCP 8420)"', 'cmd');
+            firewallOk = Boolean(fw && fw.ok && /8420/.test(fw.stdout || ''));
+            firewallDetail = firewallOk ? 'TCP 8420 rule present' : 'Firewall rule missing — run open-firewall.bat';
+          }
+          const tips = [];
+          if (!firewallOk) tips.push('Run open-firewall.bat as Administrator.');
+          if (lanAddresses.length > 1) tips.push('Multiple network adapters detected — try every URL listed above on your phone/tablet.');
+          tips.push('Ensure your phone/tablet is on the exact same Wi-Fi (not cellular/mobile data) and router AP/Client Isolation is OFF.');
+          return sendJson(res, 200, { ok: true, port: activePort, lanAddresses, firewallOk, firewallDetail, tips });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/live-fetch') {
+          const targetUrl = urlObj.searchParams.get('url') || '';
+          const jsonPath = urlObj.searchParams.get('path') || '';
+          if (!/^https?:\/\//i.test(targetUrl)) {
+            return sendJson(res, 400, { ok: false, error: 'Missing http/https url' });
+          }
+          const val = await new Promise((resolve) => {
+            const mod = targetUrl.startsWith('https:') ? https : http;
+            const r = mod.get(targetUrl, { timeout: 4000, headers: { 'User-Agent': 'TabStreamDeck/1.1' } }, (resp) => {
+              let raw = '';
+              resp.on('data', (c) => { if (raw.length < 131072) raw += c.toString('utf8'); });
+              resp.on('end', () => {
+                let out = raw.trim();
+                if (jsonPath) {
+                  try {
+                    let obj = JSON.parse(raw);
+                    for (const part of jsonPath.split('.').filter(Boolean)) {
+                      obj = obj && obj[part];
+                    }
+                    out = obj !== undefined && obj !== null ? String(obj) : '';
+                  } catch (_) {}
+                }
+                resolve({ ok: resp.statusCode >= 200 && resp.statusCode < 400, value: out.slice(0, 80) });
+              });
+            });
+            r.on('error', (err) => resolve({ ok: false, value: '', error: err.message }));
+            r.on('timeout', () => { r.destroy(); resolve({ ok: false, value: '', error: 'Timeout' }); });
+          });
+          return sendJson(res, 200, val);
         }
 
         if (req.method === 'POST' && pathname === '/api/icons') {

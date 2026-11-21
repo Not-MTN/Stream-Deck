@@ -10,6 +10,7 @@
   const appState = {
     deck: null,
     currentPageId: null,
+    folderStack: [], // stack of folder button ids currently opened in editor
     selectedSlot: null,
     ws: null,
     saveTimer: null,
@@ -61,10 +62,37 @@
     return p;
   }
 
-  function getSelectedButton() {
+  function getActiveSurface() {
     const page = getCurrentPage();
-    if (!page || appState.selectedSlot === null) return null;
-    return page.buttons.find((b) => b.slot === appState.selectedSlot) || null;
+    if (!page) return null;
+    let surface = page;
+    for (const fid of appState.folderStack) {
+      const fbtn = (surface.buttons || []).find((b) => b.id === fid && b.type === 'folder');
+      if (!fbtn) {
+        appState.folderStack = [];
+        return page;
+      }
+      fbtn.config = fbtn.config || {};
+      fbtn.config.cols = fbtn.config.cols || 4;
+      fbtn.config.rows = fbtn.config.rows || 3;
+      fbtn.config.buttons = Array.isArray(fbtn.config.buttons) ? fbtn.config.buttons : [];
+      surface = {
+        id: fbtn.id,
+        name: fbtn.label,
+        cols: fbtn.config.cols,
+        rows: fbtn.config.rows,
+        buttons: fbtn.config.buttons,
+        isFolder: true,
+        folderBtn: fbtn,
+      };
+    }
+    return surface;
+  }
+
+  function getSelectedButton() {
+    const surface = getActiveSurface();
+    if (!surface || appState.selectedSlot === null) return null;
+    return surface.buttons.find((b) => b.slot === appState.selectedSlot) || null;
   }
 
   function scheduleSave() {
@@ -104,6 +132,7 @@
     list.querySelectorAll('.page-item').forEach((el) => {
       el.onclick = () => {
         appState.currentPageId = el.getAttribute('data-page-id');
+        appState.folderStack = [];
         appState.selectedSlot = null;
         renderAll();
       };
@@ -111,7 +140,7 @@
   }
 
   function renderGrid() {
-    const page = getCurrentPage();
+    const page = getActiveSurface();
     const grid = $('editor-grid');
     if (!page) {
       grid.innerHTML = '';
@@ -119,7 +148,8 @@
     }
 
     $('page-name-input').value = page.name;
-    $('page-autoswitch-input').value = page.autoSwitchMatch || '';
+    $('page-autoswitch-input').value = page.isFolder ? '' : (page.autoSwitchMatch || '');
+    $('page-autoswitch-input').disabled = Boolean(page.isFolder);
     $('grid-cols').value = page.cols;
     $('grid-rows').value = page.rows;
     const presetKey = `${page.cols}x${page.rows}`;
@@ -131,28 +161,54 @@
     const slotMap = {};
     for (const b of page.buttons) slotMap[b.slot] = b;
 
-    const total = page.cols * page.rows;
-    let html = '';
-    for (let slot = 0; slot < total; slot++) {
-      const btn = slotMap[slot];
-      const isSelected = appState.selectedSlot === slot;
-      if (btn) {
-        const iconHtml = btn.image
-          ? `<img src="${escapeHtml(btn.image)}" style="width:28px;height:28px;object-fit:contain;border-radius:5px;" alt="">`
-          : `<div style="color:${escapeHtml(btn.color)};">${window.DeckIcons.getSvg(btn.icon, 24)}</div>`;
-        html += `
-          <div class="ed-slot ${isSelected ? 'is-selected' : ''}" draggable="true" data-slot="${slot}" style="border-color:${escapeHtml(btn.color)}66;">
-            <span class="ed-accent" style="background:${escapeHtml(btn.color)};"></span>
-            <span class="ed-type-tag">${escapeHtml(btn.type)}</span>
-            ${iconHtml}
-            <div class="ed-label">${escapeHtml(btn.label)}</div>
-          </div>`;
-      } else {
-        html += `<div class="ed-slot is-empty ${isSelected ? 'is-selected' : ''}" data-slot="${slot}">+</div>`;
+    const occupied = {};
+    let html = page.isFolder
+      ? `<div style="grid-column:1 / -1;display:flex;align-items:center;gap:10px;padding:4px 8px;background:#0f172a;border-radius:8px;margin-bottom:4px;">
+           <button id="btn-ed-folder-back" class="btn-mini btn-primary" type="button">&larr; Back</button>
+           <span style="font-size:12px;color:#cbd5e1;">Editing Folder: <strong>${escapeHtml(page.name)}</strong></span>
+         </div>`
+      : '';
+    for (let r = 0; r < page.rows; r++) {
+      for (let c = 0; c < page.cols; c++) {
+        if (occupied[`${r}_${c}`]) continue;
+        const slot = r * page.cols + c;
+        const btn = slotMap[slot];
+        let cs = btn ? Math.max(1, Math.min(2, parseInt(btn.colSpan, 10) || 1)) : 1;
+        let rs = btn ? Math.max(1, Math.min(2, parseInt(btn.rowSpan, 10) || 1)) : 1;
+        if (c + cs > page.cols) cs = page.cols - c;
+        if (r + rs > page.rows) rs = page.rows - r;
+        for (let dr = 0; dr < rs; dr++) {
+          for (let dc = 0; dc < cs; dc++) occupied[`${r + dr}_${c + dc}`] = true;
+        }
+        const spanStyle = (cs > 1 ? `grid-column:span ${cs};` : '') + (rs > 1 ? `grid-row:span ${rs};` : '');
+        const isSelected = appState.selectedSlot === slot;
+        if (btn) {
+          const iconHtml = btn.image
+            ? `<img src="${escapeHtml(btn.image)}" style="width:28px;height:28px;object-fit:contain;border-radius:5px;" alt="">`
+            : `<div style="color:${escapeHtml(btn.color)};">${window.DeckIcons.getSvg(btn.icon, 24)}</div>`;
+          const sizeTag = cs > 1 || rs > 1 ? ` · ${cs}×${rs}` : '';
+          html += `
+            <div class="ed-slot ${isSelected ? 'is-selected' : ''}" draggable="true" data-slot="${slot}" style="${spanStyle}border-color:${escapeHtml(btn.color)}66;">
+              <span class="ed-accent" style="background:${escapeHtml(btn.color)};"></span>
+              <span class="ed-type-tag">${escapeHtml(btn.type)}${sizeTag}</span>
+              ${iconHtml}
+              <div class="ed-label">${escapeHtml(btn.label)}</div>
+            </div>`;
+        } else {
+          html += `<div class="ed-slot is-empty ${isSelected ? 'is-selected' : ''}" data-slot="${slot}" style="${spanStyle}">+</div>`;
+        }
       }
     }
 
     grid.innerHTML = html;
+    if ($('btn-ed-folder-back')) {
+      $('btn-ed-folder-back').onclick = () => {
+        appState.folderStack.pop();
+        appState.selectedSlot = null;
+        renderGrid();
+        renderInspector();
+      };
+    }
 
     grid.querySelectorAll('.ed-slot').forEach((el) => {
       const slot = parseInt(el.getAttribute('data-slot'), 10);
@@ -163,6 +219,8 @@
           const newBtn = {
             id: `btn-${Date.now().toString(36)}-${slot}`,
             slot,
+            colSpan: 1,
+            rowSpan: 1,
             label: 'New Action',
             icon: 'zap',
             color: '#3b82f6',
@@ -477,13 +535,14 @@
         <input id="cfg-av-proc" class="input" type="text" value="${escapeHtml(cfg.processName || 'spotify')}" placeholder="spotify, discord, chrome, obs64">
         <label class="field-label" style="margin-top:8px;">Volume Action</label>
         <select id="cfg-av-act" class="input">
+          <option value="slider">Interactive Touch Slider (Live on Tile)</option>
           <option value="up">Volume +10%</option>
           <option value="down">Volume -10%</option>
           <option value="mute">Toggle App Mute</option>
           <option value="set">Set Exact App Volume %</option>
         </select>
-        <div id="cfg-av-set-wrap" style="margin-top:8px;display:${actVal === 'set' ? 'block' : 'none'};">
-          <label class="field-label">Target App Volume: <strong id="cfg-av-lbl">${numVal}%</strong></label>
+        <div id="cfg-av-set-wrap" style="margin-top:8px;display:${actVal === 'set' || actVal === 'slider' ? 'block' : 'none'};">
+          <label class="field-label">Target / Default App Volume: <strong id="cfg-av-lbl">${numVal}%</strong></label>
           <input id="cfg-av-val" type="range" min="0" max="100" value="${numVal}" style="width:100%;">
         </div>
       `;
@@ -498,7 +557,7 @@
       $('cfg-av-act').value = actVal;
       $('cfg-av-act').onchange = () => {
         cfg.action = $('cfg-av-act').value;
-        $('cfg-av-set-wrap').style.display = cfg.action === 'set' ? 'block' : 'none';
+        $('cfg-av-set-wrap').style.display = (cfg.action === 'set' || cfg.action === 'slider') ? 'block' : 'none';
         scheduleSave();
       };
       $('cfg-av-val').oninput = () => {
@@ -506,6 +565,75 @@
         $('cfg-av-lbl').textContent = `${cfg.value}%`;
         scheduleSave();
       };
+    } else if (btn.type === 'mic_mute') {
+      area.innerHTML = `<div class="muted">Toggles your default Windows Microphone mute state and shows a live <strong>LIVE / MUTED</strong> indicator on the tile.</div>`;
+    } else if (btn.type === 'audio_output') {
+      area.innerHTML = `
+        <label class="field-label">Switch Mode</label>
+        <select id="cfg-ao-act" class="input">
+          <option value="picker">Open Device Picker Menu on Tablet</option>
+          <option value="set">1-Tap Switch to Specific Output (or Cycle)</option>
+        </select>
+        <div id="cfg-ao-dev-wrap" style="margin-top:8px;">
+          <label class="field-label">Target Device Name (blank = cycle to next output)</label>
+          <div class="row-gap">
+            <input id="cfg-ao-dev" class="input" type="text" value="${escapeHtml(cfg.deviceName || '')}" placeholder="Headphones, Speakers, Realtek...">
+            <button id="btn-ao-scan" class="btn-mini" type="button">Scan</button>
+          </div>
+          <select id="cfg-ao-pick" class="input" style="display:none;margin-top:6px;"></select>
+        </div>
+      `;
+      $('cfg-ao-act').value = cfg.action || 'set';
+      $('cfg-ao-dev-wrap').style.display = ($('cfg-ao-act').value === 'picker') ? 'none' : 'block';
+      $('cfg-ao-act').onchange = () => {
+        cfg.action = $('cfg-ao-act').value;
+        $('cfg-ao-dev-wrap').style.display = (cfg.action === 'picker') ? 'none' : 'block';
+        scheduleSave();
+      };
+      bindInput('cfg-ao-dev', 'deviceName');
+      $('btn-ao-scan').onclick = async () => {
+        const pk = $('cfg-ao-pick');
+        pk.style.display = 'block';
+        pk.innerHTML = '<option value="">Scanning playback devices...</option>';
+        const res = await api('GET', '/api/windows/audio-devices');
+        const devs = (res && res.devices) || [];
+        pk.innerHTML = '<option value="">-- Cycle Next Device --</option>' +
+          devs.map((d) => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.name)}${d.isDefault ? ' (Current)' : ''}</option>`).join('');
+        pk.onchange = () => {
+          cfg.deviceName = pk.value;
+          $('cfg-ao-dev').value = pk.value;
+          scheduleSave();
+        };
+      };
+    } else if (btn.type === 'folder') {
+      cfg.cols = cfg.cols || 4;
+      cfg.rows = cfg.rows || 3;
+      cfg.buttons = Array.isArray(cfg.buttons) ? cfg.buttons : [];
+      area.innerHTML = `
+        <div class="muted" style="margin-bottom:8px;">Nested folder with ${cfg.buttons.length} button(s).</div>
+        <button id="btn-open-folder" class="btn btn-primary" type="button" style="width:100%;">Open Folder to Edit Buttons &rarr;</button>
+      `;
+      $('btn-open-folder').onclick = () => {
+        appState.folderStack.push(btn.id);
+        appState.selectedSlot = null;
+        renderGrid();
+        renderInspector();
+      };
+    } else if (btn.type === 'remote_pad') {
+      area.innerHTML = `<div class="muted">Opens the touch Mouse Trackpad, Air Keyboard, and PC Clipboard Sync overlay on your phone/tablet.</div>`;
+    } else if (btn.type === 'clipboard') {
+      area.innerHTML = `
+        <label class="field-label">Clipboard Action</label>
+        <select id="cfg-clip-act" class="input">
+          <option value="set">Push Preset Text to PC Clipboard</option>
+          <option value="get">Read Current PC Clipboard</option>
+        </select>
+        <label class="field-label" style="margin-top:8px;">Preset Text (for Push)</label>
+        <textarea id="cfg-clip-txt" class="input">${escapeHtml(cfg.text || '')}</textarea>
+      `;
+      $('cfg-clip-act').value = cfg.action || 'set';
+      bindInput('cfg-clip-act', 'action');
+      bindInput('cfg-clip-txt', 'text');
     } else if (btn.type === 'spotify') {
       area.innerHTML = `
         <label class="field-label">Spotify Action</label>
@@ -948,12 +1076,38 @@
         <label class="field-label">Live Widget</label>
         <select id="cfg-wid" class="input">
           <option value="sys_monitor">PC CPU % &amp; RAM % Monitor</option>
+          <option value="pc_vitals">PC Vitals (CPU + GPU + RAM + Disk)</option>
           <option value="clock">Clock &amp; Date</option>
-          <option value="now_playing">Live Now Playing (Spotify / Media)</option>
+          <option value="now_playing">Live Now Playing (Album Art + Track)</option>
+          <option value="live_fetch">Live Counter / Smart Home JSON Fetch</option>
         </select>
+        <div id="cfg-wid-extra" style="margin-top:8px;"></div>
       `;
       $('cfg-wid').value = cfg.widget || 'sys_monitor';
-      bindInput('cfg-wid', 'widget');
+      const drawWidExtra = () => {
+        const w = $('cfg-wid-extra');
+        if ($('cfg-wid').value === 'live_fetch') {
+          w.innerHTML = `
+            <label class="field-label">JSON Endpoint URL</label>
+            <input id="cfg-wid-url" class="input" type="url" value="${escapeHtml(cfg.url || '')}" placeholder="https://api.github.com/repos/Not-MTN/Stream-Deck">
+            <label class="field-label" style="margin-top:6px;">JSON Field Path (e.g. stargazers_count)</label>
+            <input id="cfg-wid-path" class="input" type="text" value="${escapeHtml(cfg.path || '')}" placeholder="stargazers_count">
+            <label class="field-label" style="margin-top:6px;">Subtitle / Unit</label>
+            <input id="cfg-wid-unit" class="input" type="text" value="${escapeHtml(cfg.unit || 'Live')}" placeholder="Stars / °C / Viewers">
+          `;
+          bindInput('cfg-wid-url', 'url');
+          bindInput('cfg-wid-path', 'path');
+          bindInput('cfg-wid-unit', 'unit');
+        } else {
+          w.innerHTML = '';
+        }
+      };
+      drawWidExtra();
+      $('cfg-wid').onchange = () => {
+        cfg.widget = $('cfg-wid').value;
+        drawWidExtra();
+        scheduleSave();
+      };
     }
   }
 
@@ -970,6 +1124,16 @@
     $('inp-label').value = btn.label;
     $('inp-color').value = btn.color;
     $('inp-type').value = btn.type;
+    if ($('inp-size')) {
+      $('inp-size').value = `${btn.colSpan || 1}x${btn.rowSpan || 1}`;
+      $('inp-size').onchange = () => {
+        const [cs, rs] = $('inp-size').value.split('x').map((n) => parseInt(n, 10) || 1);
+        btn.colSpan = cs;
+        btn.rowSpan = rs;
+        scheduleSave();
+        renderGrid();
+      };
+    }
     if ($('inp-quick-preset')) {
       $('inp-quick-preset').value = '';
       $('inp-quick-preset').onchange = () => {
@@ -1003,10 +1167,18 @@
           sp_play: { label: 'Spotify Play', icon: 'play_pause', color: '#1db954', type: 'spotify', config: { action: 'play_pause' } },
           sp_next: { label: 'Spotify Next', icon: 'skip_forward', color: '#1db954', type: 'spotify', config: { action: 'next' } },
           sp_like: { label: 'Like Song', icon: 'heart', color: '#ec4899', type: 'spotify', config: { action: 'like' } },
-          wid_now_playing: { label: 'Now Playing', icon: 'music', color: '#1db954', type: 'widget', config: { widget: 'now_playing' } },
+          wid_now_playing: { label: 'Now Playing', icon: 'music', color: '#1db954', type: 'widget', config: { widget: 'now_playing' }, colSpan: 2 },
+          appvol_spotify_slider: { label: 'Spotify Vol', icon: 'vol_up', color: '#1db954', type: 'app_volume', config: { processName: 'spotify', action: 'slider', value: 80 } },
           appvol_spotify_up: { label: 'Spotify +10%', icon: 'vol_up', color: '#1db954', type: 'app_volume', config: { processName: 'spotify', action: 'up' } },
           appvol_spotify_down: { label: 'Spotify -10%', icon: 'vol_down', color: '#1db954', type: 'app_volume', config: { processName: 'spotify', action: 'down' } },
           appvol_discord_mute: { label: 'Mute Discord', icon: 'mic_off', color: '#5865f2', type: 'app_volume', config: { processName: 'discord', action: 'mute' } },
+          mic_mute: { label: 'Mic Mute', icon: 'mic', color: '#ef4444', type: 'mic_mute', config: {} },
+          audio_out_picker: { label: 'Audio Out', icon: 'headphones', color: '#06b6d4', type: 'audio_output', config: { action: 'picker', deviceName: '' } },
+          wid_pc_vitals: { label: 'PC Vitals', icon: 'cpu', color: '#10b981', type: 'widget', config: { widget: 'pc_vitals' }, colSpan: 2 },
+          wid_live_fetch: { label: 'GitHub Stars', icon: 'star', color: '#eab308', type: 'widget', config: { widget: 'live_fetch', url: 'https://api.github.com/repos/Not-MTN/Stream-Deck', path: 'stargazers_count', unit: 'Stars' } },
+          remote_pad: { label: 'Trackpad', icon: 'grid', color: '#8b5cf6', type: 'remote_pad', config: {} },
+          folder_new: { label: 'Folder', icon: 'folder', color: '#f59e0b', type: 'folder', config: { cols: 4, rows: 3, buttons: [] } },
+          smart_home_http: { label: 'Desk Lamp', icon: 'sparkles', color: '#f59e0b', type: 'http', config: { method: 'POST', url: 'http://homeassistant.local:8123/api/services/light/toggle', body: '{"entity_id":"light.desk"}' } },
         };
         const p = PRESETS[key];
         if (!p) return;
@@ -1014,6 +1186,7 @@
         btn.icon = p.icon;
         btn.color = p.color;
         btn.type = p.type;
+        if (p.colSpan) btn.colSpan = p.colSpan;
         btn.config = JSON.parse(JSON.stringify(p.config));
         scheduleSave();
         renderInspector();
@@ -1056,7 +1229,19 @@
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
+        if (file.type === 'image/gif' || /\.gif$/i.test(file.name || '')) {
+          const res = await api('POST', '/api/icons', { dataUrl: reader.result });
+          if (res && res.ok && res.url) {
+            btn.image = res.url;
+            scheduleSave();
+            renderGrid();
+            showToast('Animated GIF applied!');
+          } else {
+            showToast((res && res.error) || 'GIF upload failed');
+          }
+          return;
+        }
         const img = new Image();
         img.onload = async () => {
           const canvas = document.createElement('canvas');
@@ -1325,7 +1510,7 @@
   };
 
   $('btn-dup-btn').onclick = () => {
-    const page = getCurrentPage();
+    const page = getActiveSurface();
     const btn = getSelectedButton();
     if (!page || !btn) return;
     const total = page.cols * page.rows;
@@ -1350,7 +1535,7 @@
   };
 
   $('btn-del-btn').onclick = () => {
-    const page = getCurrentPage();
+    const page = getActiveSurface();
     const btn = getSelectedButton();
     if (!page || !btn) return;
     page.buttons = page.buttons.filter((b) => b.id !== btn.id);
@@ -1442,6 +1627,18 @@
         showToast('Copied URL!');
       };
     });
+    $('net-diag-box').style.display = 'none';
+    $('btn-net-diag').onclick = async () => {
+      const box = $('net-diag-box');
+      box.style.display = 'block';
+      box.innerHTML = 'Checking Windows Firewall and Wi-Fi adapters...';
+      const d = await api('GET', '/api/network/diagnose');
+      box.innerHTML = `
+        <strong>Firewall:</strong> ${escapeHtml(d.firewallDetail || '')}<br>
+        <strong>Adapters (${(d.lanAddresses || []).length}):</strong> ${(d.lanAddresses || []).map((a) => escapeHtml(a.url)).join(', ') || 'None'}<br>
+        <strong>Tips:</strong> ${(d.tips || []).map(escapeHtml).join(' ')}
+      `;
+    };
   };
 
   $('btn-settings').onclick = () => {
@@ -1454,6 +1651,7 @@
     $('set-haptic').checked = s.hapticFeedback !== false;
     $('set-sound').checked = Boolean(s.soundFeedback);
     $('set-autoswitch').checked = Boolean(s.autoSwitchEnabled);
+    $('set-autodim').checked = Boolean(s.autoDimOnLock);
     $('set-screensaver').value = s.screensaverMinutes || 0;
     $('set-pin').value = '';
     delete appState.deck.settings._clearPin;
@@ -1479,6 +1677,7 @@
     s.hapticFeedback = $('set-haptic').checked;
     s.soundFeedback = $('set-sound').checked;
     s.autoSwitchEnabled = $('set-autoswitch').checked;
+    s.autoDimOnLock = $('set-autodim').checked;
     s.screensaverMinutes = parseInt($('set-screensaver').value, 10) || 0;
     const pinVal = $('set-pin').value.trim();
     if (pinVal) s.pin = pinVal;

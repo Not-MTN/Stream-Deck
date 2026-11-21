@@ -149,6 +149,23 @@ class ActionExecutor {
         return { ...res, processName: appName };
       }
 
+      case 'mic_mute': {
+        const res = await this.bridge.toggleMicMute();
+        if (typeof res.micMuted === 'boolean') {
+          this.onStateChange({ micMuted: res.micMuted });
+        }
+        return res;
+      }
+
+      case 'audio_output':
+        return this.bridge.setAudioDevice(config.deviceName || '');
+
+      case 'clipboard':
+        if (config.action === 'set') {
+          return this.bridge.setClipboard(config.text || '');
+        }
+        return this.bridge.getClipboard();
+
       case 'type_text':
         return this.bridge.typeText(config.text || '', config.mode || 'clipboard');
 

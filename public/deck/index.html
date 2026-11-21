@@ -29,6 +29,7 @@
 
       <div class="top-right">
         <button id="btn-switch-pc" class="icon-btn" type="button" style="display:none;" title="Switch PC">PCs</button>
+        <button id="btn-remote" class="icon-btn" type="button" title="Mouse, Keyboard & Clipboard">Pad</button>
         <button id="btn-dim" class="icon-btn" type="button" title="OLED Dimmer">Dim</button>
         <button id="btn-fs" class="icon-btn" type="button" title="Fullscreen">Full</button>
         <a id="link-editor" class="icon-btn" href="/editor" title="Open PC Editor">Edit</a>
@@ -38,7 +39,13 @@
     <!-- Page Tabs Strip -->
     <nav id="page-tabs" class="page-tabs" aria-label="Deck Pages"></nav>
 
-    <!-- Main Full-Height Flex Grid -->
+    <!-- Folder Breadcrumb Bar (visible when inside a folder) -->
+    <div id="folder-bar" class="folder-bar" style="display:none;">
+      <button id="btn-folder-back" class="icon-btn" type="button">&larr; Back</button>
+      <span id="folder-title" class="folder-title">Folder</span>
+    </div>
+
+    <!-- Main Full-Height Grid -->
     <main id="deck-grid" class="deck-grid" aria-live="polite"></main>
 
     <!-- Toast Feedback -->
@@ -56,10 +63,54 @@
     </div>
   </div>
 
+  <!-- Audio Output Picker Overlay -->
+  <div id="audio-overlay" class="overlay" style="display:none;">
+    <div class="pin-box" style="width:340px;text-align:left;">
+      <div class="pin-title" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>PC Audio Output</span>
+        <button id="audio-close" class="icon-btn" type="button">Close</button>
+      </div>
+      <div id="audio-list" class="audio-list">Loading...</div>
+    </div>
+  </div>
+
+  <!-- Remote Trackpad / Keyboard / Clipboard Overlay -->
+  <div id="remote-overlay" class="overlay" style="display:none;">
+    <div class="remote-box">
+      <div class="remote-head">
+        <strong>PC Trackpad &amp; Clipboard</strong>
+        <button id="remote-close" class="icon-btn" type="button">Close</button>
+      </div>
+      <div id="trackpad-area" class="trackpad-area">
+        <span>Drag to move mouse · Tap to Left Click</span>
+      </div>
+      <div class="remote-btns">
+        <button id="pad-lclick" class="icon-btn" type="button">Left Click</button>
+        <button id="pad-rclick" class="icon-btn" type="button">Right Click</button>
+        <button id="pad-scroll-up" class="icon-btn" type="button">Scroll Up</button>
+        <button id="pad-scroll-dn" class="icon-btn" type="button">Scroll Down</button>
+      </div>
+      <div class="remote-row">
+        <input id="air-key-input" class="remote-input" type="text" placeholder="Type text to PC...">
+        <button id="air-key-send" class="pin-btn" style="width:auto;padding:8px 14px;" type="button">Type</button>
+        <button id="air-key-enter" class="icon-btn" type="button">Enter</button>
+        <button id="air-key-bksp" class="icon-btn" type="button">Bksp</button>
+      </div>
+      <div class="remote-row">
+        <button id="clip-pull" class="icon-btn" type="button">Get PC Clipboard</button>
+        <button id="clip-push" class="icon-btn" type="button">Send to PC Clipboard</button>
+      </div>
+      <textarea id="clip-box" class="remote-clip" rows="2" placeholder="Clipboard text appears here..."></textarea>
+    </div>
+  </div>
+
   <!-- OLED Screensaver / Dimmer Overlay -->
   <div id="dim-overlay" class="dim-overlay" style="display:none;">
-    <div id="dim-clock" class="dim-clock">00:00</div>
-    <div class="dim-hint">Tap anywhere to wake</div>
+    <div id="dim-box" class="dim-box">
+      <div id="dim-clock" class="dim-clock">00:00</div>
+      <div id="dim-stats" class="dim-stats">CPU --% · RAM --%</div>
+      <div class="dim-hint">Tap anywhere to wake</div>
+    </div>
   </div>
 
   <script src="/shared/icons.js"></script>

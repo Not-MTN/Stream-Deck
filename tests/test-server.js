@@ -276,7 +276,57 @@ async function runTests() {
 
     const stMedia = await requestJson(baseUrl, 'GET', '/api/state');
     assert.ok(stMedia.body && typeof stMedia.body.mediaInfo === 'object', 'State should expose mediaInfo');
-    console.log('  [PASS] Windows app picker, custom icons, soundboard upload/play, app_volume, mediaInfo, and smart links');
+    assert.ok(typeof stMedia.body.micMuted === 'boolean', 'State should expose micMuted');
+    assert.ok(typeof stMedia.body.stats.diskPercent === 'number', 'Stats should include diskPercent');
+
+    // New fixes & features: Wi-Fi diagnose, Audio devices, Mic mute, Clipboard, Nested Folders, Multi-size tiles
+    const diagRes = await requestJson(baseUrl, 'GET', '/api/network/diagnose');
+    assert.strictEqual(diagRes.status, 200);
+    assert.strictEqual(diagRes.body.ok, true);
+    assert.ok(Array.isArray(diagRes.body.tips));
+
+    const audioDevs = await requestJson(baseUrl, 'GET', '/api/windows/audio-devices');
+    assert.strictEqual(audioDevs.status, 200);
+    assert.ok(Array.isArray(audioDevs.body.devices) && audioDevs.body.devices.length > 0);
+
+    const trigMic = await requestJson(baseUrl, 'POST', '/api/trigger', { type: 'mic_mute', config: {}, fromEditor: true });
+    assert.strictEqual(trigMic.body.ok, true);
+    assert.strictEqual(typeof trigMic.body.micMuted, 'boolean');
+
+    const trigAudioOut = await requestJson(baseUrl, 'POST', '/api/trigger', { type: 'audio_output', config: { deviceName: 'Speakers' }, fromEditor: true });
+    assert.strictEqual(trigAudioOut.body.ok, true);
+
+    const clipSet = await requestJson(baseUrl, 'POST', '/api/clipboard', { text: 'DeckClip123' });
+    assert.strictEqual(clipSet.body.ok, true);
+    const clipGet = await requestJson(baseUrl, 'GET', '/api/clipboard');
+    assert.strictEqual(clipGet.body.text, 'DeckClip123');
+
+    const fDeck = (await requestJson(baseUrl, 'GET', '/api/deck?editor=1')).body;
+    fDeck.settings.autoDimOnLock = true;
+    fDeck.pages[0].buttons.push({
+      id: 'btn-test-folder',
+      slot: 10,
+      colSpan: 2,
+      rowSpan: 1,
+      label: 'Test Folder',
+      icon: 'folder',
+      color: '#f59e0b',
+      type: 'folder',
+      config: {
+        cols: 4,
+        rows: 3,
+        buttons: [
+          { id: 'btn-in-folder-1', slot: 0, label: 'Inside', icon: 'zap', color: '#10b981', type: 'notify', config: { title: 'Folder', text: 'Nested OK' } },
+        ],
+      },
+    });
+    const fSaved = await requestJson(baseUrl, 'PUT', '/api/deck', fDeck);
+    assert.strictEqual(fSaved.body.deck.settings.autoDimOnLock, true);
+    const savedFolder = fSaved.body.deck.pages[0].buttons.find((b) => b.id === 'btn-test-folder');
+    assert.strictEqual(savedFolder.colSpan, 2);
+    const trigNested = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-in-folder-1' });
+    assert.strictEqual(trigNested.body.ok, true);
+    console.log('  [PASS] Windows app picker, custom icons, soundboard, app_volume, mic_mute, audio_output, clipboard, folders, multi-size tiles, and Wi-Fi diag');
 
     // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
     if (app.discovery && app.discovery.active) {

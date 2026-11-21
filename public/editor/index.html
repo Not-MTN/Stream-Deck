@@ -153,16 +153,37 @@
                 <option value="sp_next">Spotify: Next Song</option>
                 <option value="sp_like">Spotify: Like Song</option>
                 <option value="wid_now_playing">Widget: Live Now Playing</option>
+                <option value="appvol_spotify_slider">Slider: Spotify Live Volume</option>
                 <option value="appvol_spotify_up">App Vol: Spotify +10%</option>
                 <option value="appvol_spotify_down">App Vol: Spotify -10%</option>
                 <option value="appvol_discord_mute">App Vol: Mute Discord</option>
+                <option value="mic_mute">Mic: Toggle Mute + Live Status</option>
+                <option value="audio_out_picker">Audio: Output Switcher (Headphones/Speakers)</option>
+              </optgroup>
+              <optgroup label="Smart Tools &amp; Widgets">
+                <option value="wid_pc_vitals">Widget: PC Vitals (CPU/GPU/RAM/Disk)</option>
+                <option value="wid_live_fetch">Widget: Live Counter / API Fetch</option>
+                <option value="remote_pad">Remote Trackpad &amp; Clipboard</option>
+                <option value="folder_new">Nested Folder (Sub-Grid)</option>
+                <option value="smart_home_http">Smart Home Webhook (Home Assistant / WLED)</option>
               </optgroup>
             </select>
           </div>
 
-          <div class="field">
-            <label class="field-label" for="inp-label">Label</label>
-            <input id="inp-label" class="input" type="text" maxlength="28">
+          <div class="field row-gap" style="align-items:flex-end;">
+            <div style="flex:1;">
+              <label class="field-label" for="inp-label">Label</label>
+              <input id="inp-label" class="input" type="text" maxlength="28">
+            </div>
+            <div style="width:110px;">
+              <label class="field-label" for="inp-size">Tile Size</label>
+              <select id="inp-size" class="input">
+                <option value="1x1">1×1 Normal</option>
+                <option value="2x1">2×1 Wide</option>
+                <option value="1x2">1×2 Tall</option>
+                <option value="2x2">2×2 Large</option>
+              </select>
+            </div>
           </div>
 
           <div class="field">
@@ -178,7 +199,7 @@
             <input id="icon-search" class="input" type="text" placeholder="Search icons (e.g. mic, play, lock)..." style="margin-bottom:5px;">
             <div id="icon-picker" class="icon-picker"></div>
             <div class="row-gap" style="margin-top:6px;">
-              <label class="btn-mini" for="inp-image-file">Upload Custom Image<input id="inp-image-file" type="file" accept="image/*" hidden></label>
+              <label class="btn-mini" for="inp-image-file">Upload Image / GIF<input id="inp-image-file" type="file" accept="image/*" hidden></label>
               <button class="btn-mini" id="btn-clear-image" type="button">Use SVG Icon</button>
             </div>
           </div>
@@ -187,14 +208,19 @@
             <label class="field-label" for="inp-type">Primary Action (Tap)</label>
             <select id="inp-type" class="input">
               <option value="hotkey">Keyboard Shortcut (Hotkey)</option>
-              <option value="media">Media & Audio Key</option>
-              <option value="app_volume">Per-App Volume (Spotify / Discord / Chrome)</option>
+              <option value="media">Media &amp; Audio Key</option>
+              <option value="app_volume">Per-App Volume / Live Slider (Spotify / Discord)</option>
+              <option value="mic_mute">Windows Mic Mute Toggle (Live Status)</option>
+              <option value="audio_output">Switch PC Audio Output (Speakers / Headphones)</option>
               <option value="spotify">Spotify Control</option>
               <option value="volume_set">Set Exact PC Volume %</option>
               <option value="launch">Launch App / File / URI</option>
               <option value="open_url">Open Website URL</option>
               <option value="type_text">Type Text Snippet / Macro</option>
-              <option value="system">Windows System & Power</option>
+              <option value="clipboard">PC Clipboard Sync / Preset Paste</option>
+              <option value="remote_pad">Remote Mouse Trackpad &amp; Air Keyboard</option>
+              <option value="folder">Nested Folder (Sub-Grid)</option>
+              <option value="system">Windows System &amp; Power</option>
               <option value="notify">Windows Toast Notification</option>
               <option value="shell">PowerShell / CMD Script</option>
               <option value="http">HTTP Request / Smart Home Webhook</option>
@@ -202,9 +228,9 @@
               <option value="toggle">Two-State Toggle Button</option>
               <option value="multi">Multi-Action Macro Sequence</option>
               <option value="sound">Soundboard / Alert Chime</option>
-              <option value="nav_page">Switch Deck Page / Folder</option>
+              <option value="nav_page">Switch Deck Page</option>
               <option value="timer">Timer / Pomodoro / Stopwatch</option>
-              <option value="widget">Live System Widget (CPU / Clock / Now Playing)</option>
+              <option value="widget">Live System Widget (CPU / GPU / Clock / Media / Counter)</option>
             </select>
           </div>
 
@@ -249,7 +275,9 @@
           <div id="lan-urls" class="lan-urls"></div>
           <div class="row-gap" style="margin-bottom:8px;">
             <a class="btn-mini" href="/download" target="_blank">Open Tablet Download Portal (/download) ↗</a>
+            <button class="btn-mini btn-primary" id="btn-net-diag" type="button">Run Wi-Fi Diagnostic</button>
           </div>
+          <div id="net-diag-box" class="pair-tips" style="display:none;margin-bottom:8px;"></div>
           <div class="pair-tips">
             <strong>Tab S2 Pro Tips:</strong>
             <ul>
@@ -286,6 +314,7 @@
           <label class="check-row"><input id="set-haptic" type="checkbox"> Haptic Vibration on Tap</label>
           <label class="check-row"><input id="set-sound" type="checkbox"> Subtle Click Tone on Tap</label>
           <label class="check-row"><input id="set-autoswitch" type="checkbox"> Auto-Switch Deck Page on Active Windows App</label>
+          <label class="check-row"><input id="set-autodim" type="checkbox"> Auto-Dim Tablet OLED When Windows PC Locks</label>
 
           <label class="field-label" for="set-screensaver">Auto OLED Dimmer (minutes, 0 = off)</label>
           <input id="set-screensaver" class="input" type="number" min="0" max="120" value="0">

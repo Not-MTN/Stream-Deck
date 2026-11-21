@@ -197,49 +197,41 @@ body.theme-slate .page-tab {
   color: #ffffff;
 }
 
-/* Main Grid using nested Flexbox rows (works on Android 5.0+) */
+/* Folder Bar */
+.folder-bar {
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 4px 6px;
+  margin-bottom: 4px;
+  background-color: #0f1623;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+}
+
+.folder-title {
+  margin-left: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+/* Percentage-positioned Deck Grid (supports 1x1, 2x1, 1x2, 2x2 tiles on Android 5.0+) */
 .deck-grid {
   -webkit-box-flex: 1;
   -webkit-flex: 1 1 auto;
   flex: 1 1 auto;
-  display: -webkit-box;
-  display: -webkit-flex;
-  display: flex;
-  -webkit-box-orient: vertical;
-  -webkit-box-direction: normal;
-  -webkit-flex-direction: column;
-  flex-direction: column;
+  position: relative;
   min-height: 0;
+  width: 100%;
 }
 
-.deck-row {
-  -webkit-box-flex: 1;
-  -webkit-flex: 1 1 0;
-  flex: 1 1 0;
-  display: -webkit-box;
-  display: -webkit-flex;
-  display: flex;
-  min-height: 0;
-  margin-bottom: 8px;
-}
-
-.deck-row:last-child {
-  margin-bottom: 0;
-}
-
-.deck-slot {
-  -webkit-box-flex: 1;
-  -webkit-flex: 1 1 0;
-  flex: 1 1 0;
-  display: -webkit-box;
-  display: -webkit-flex;
-  display: flex;
-  min-width: 0;
-  margin-right: 8px;
-}
-
-.deck-slot:last-child {
-  margin-right: 0;
+.deck-cell {
+  position: absolute;
+  padding: 4px;
 }
 
 .deck-tile {
@@ -300,6 +292,19 @@ body:not(.low-power) .deck-tile.is-pressed {
   right: 0;
   height: 4px;
   background-color: #3b82f6;
+  z-index: 2;
+}
+
+.tile-art-bg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.28;
+  z-index: 0;
 }
 
 .tile-badge {
@@ -313,6 +318,7 @@ body:not(.low-power) .deck-tile.is-pressed {
   text-transform: uppercase;
   background-color: #1e293b;
   color: #cbd5e1;
+  z-index: 2;
 }
 
 .tile-badge.is-live {
@@ -333,9 +339,12 @@ body:not(.low-power) .deck-tile.is-pressed {
   height: 6px;
   border-radius: 50%;
   background-color: #64748b;
+  z-index: 2;
 }
 
 .tile-icon-pill {
+  position: relative;
+  z-index: 1;
   display: -webkit-box;
   display: -webkit-flex;
   display: flex;
@@ -361,23 +370,31 @@ body:not(.low-power) .deck-tile.is-pressed {
 }
 
 .tile-img {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
   border-radius: 6px;
 }
 
 .tile-value {
-  font-size: 18px;
+  position: relative;
+  z-index: 1;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.15;
   margin-bottom: 3px;
   color: #ffffff;
+  max-width: 96%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tile-sub {
+  position: relative;
+  z-index: 1;
   font-size: 11px;
-  color: #94a3b8;
+  color: #cbd5e1;
   margin-bottom: 2px;
   max-width: 94%;
   overflow: hidden;
@@ -386,6 +403,8 @@ body:not(.low-power) .deck-tile.is-pressed {
 }
 
 .tile-label {
+  position: relative;
+  z-index: 1;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.2;
@@ -395,6 +414,14 @@ body:not(.low-power) .deck-tile.is-pressed {
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 0 4px;
+}
+
+.tile-slider {
+  position: relative;
+  z-index: 2;
+  width: 86%;
+  margin: 4px 0 6px;
+  accent-color: #10b981;
 }
 
 /* Toast */
@@ -419,7 +446,7 @@ body:not(.low-power) .deck-tile.is-pressed {
   border-color: #ef4444;
 }
 
-/* PIN Overlay */
+/* Overlays */
 .overlay {
   position: fixed;
   top: 0;
@@ -437,6 +464,7 @@ body:not(.low-power) .deck-tile.is-pressed {
   -webkit-justify-content: center;
   justify-content: center;
   z-index: 100;
+  padding: 14px;
 }
 
 .pin-box {
@@ -451,7 +479,7 @@ body:not(.low-power) .deck-tile.is-pressed {
 .pin-title {
   font-size: 18px;
   font-weight: 700;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .pin-sub {
@@ -491,7 +519,121 @@ body:not(.low-power) .deck-tile.is-pressed {
   cursor: pointer;
 }
 
-/* OLED Dimmer */
+.audio-list {
+  margin-top: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.audio-dev-btn {
+  width: 100%;
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  border: 1px solid #263042;
+  background-color: #090c12;
+  color: #e2e8f0;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.audio-dev-btn.is-active {
+  border-color: #10b981;
+  background-color: #064e3b;
+  color: #ffffff;
+}
+
+/* Remote Trackpad / Keyboard */
+.remote-box {
+  width: 100%;
+  max-width: 520px;
+  padding: 14px;
+  border-radius: 14px;
+  background-color: #11151d;
+  border: 1px solid #263042;
+}
+
+.remote-head {
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-pack: justify;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.trackpad-area {
+  height: 165px;
+  border-radius: 12px;
+  border: 1px dashed #334155;
+  background-color: #080b10;
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-box-pack: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  color: #64748b;
+  font-size: 13px;
+  margin-bottom: 8px;
+  touch-action: none;
+}
+
+.remote-btns, .remote-row {
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.remote-btns .icon-btn {
+  -webkit-box-flex: 1;
+  -webkit-flex: 1;
+  flex: 1;
+  margin-left: 0;
+  margin-right: 5px;
+  padding: 8px 6px;
+}
+
+.remote-btns .icon-btn:last-child {
+  margin-right: 0;
+}
+
+.remote-input {
+  -webkit-box-flex: 1;
+  -webkit-flex: 1;
+  flex: 1;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background-color: #090b10;
+  color: #ffffff;
+  font-size: 14px;
+  margin-right: 6px;
+}
+
+.remote-clip {
+  width: 100%;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background-color: #090b10;
+  color: #e2e8f0;
+  font-size: 12px;
+}
+
+/* OLED Dimmer (with burn-in drift) */
 .dim-overlay {
   position: fixed;
   top: 0;
@@ -500,20 +642,16 @@ body:not(.low-power) .deck-tile.is-pressed {
   bottom: 0;
   background-color: #000000;
   color: #334155;
-  display: -webkit-box;
-  display: -webkit-flex;
-  display: flex;
-  -webkit-box-orient: vertical;
-  -webkit-box-direction: normal;
-  -webkit-flex-direction: column;
-  flex-direction: column;
-  -webkit-box-align: center;
-  -webkit-align-items: center;
-  align-items: center;
-  -webkit-box-pack: center;
-  -webkit-justify-content: center;
-  justify-content: center;
   z-index: 90;
+}
+
+.dim-box {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  -webkit-transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%);
+  text-align: center;
 }
 
 .dim-clock {
@@ -522,10 +660,16 @@ body:not(.low-power) .deck-tile.is-pressed {
   color: #1e293b;
 }
 
-.dim-hint {
-  margin-top: 10px;
+.dim-stats {
+  margin-top: 6px;
   font-size: 13px;
   color: #1e293b;
+}
+
+.dim-hint {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #141b26;
 }
 
 @media (max-width: 700px) {
@@ -533,7 +677,7 @@ body:not(.low-power) .deck-tile.is-pressed {
     display: none;
   }
   .vol-slider {
-    width: 70px;
+    width: 64px;
   }
   .tile-icon svg {
     width: 24px;
