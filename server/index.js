@@ -3,6 +3,7 @@
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -40,7 +41,10 @@ function createApp(opts = {}) {
   const validTokens = new Set();
 
   let currentVolume = { volume: 65, muted: false };
-  let currentMediaInfo = { title: '', artist: '', app: '' };
+  let currentMicMuted = false;
+  let currentMediaInfo = { title: '', artist: '', album: '', app: '', playing: false, thumbnail: '' };
+  let currentPcExtra = { pcLocked: false, gpuPercent: 0 };
+  let lastPcLocked = false;
   let lastAutoSwitchedPageId = null;
 
   // Sync OBS config from loaded deck
@@ -62,6 +66,7 @@ function createApp(opts = {}) {
     const list = Array.from(wss.clients).map((c) => ({
       id: c.id,
       role: c.role,
+      deviceId: c.deviceId || '',
       deviceName: c.deviceName,
       ip: c.ip,
       battery: c.battery || null,
@@ -75,6 +80,7 @@ function createApp(opts = {}) {
     store,
     bridge,
     obs,
+    getLiveState: () => ({ muted: currentVolume.muted, micMuted: currentMicMuted }),
     onLog: (logEntry) => {
       wss.broadcast({ type: 'log', entry: logEntry }, (c) => c.role === 'editor');
     },
@@ -106,9 +112,17 @@ function createApp(opts = {}) {
 
   function buildFullState(forEditor = false) {
     return {
-      stats: getSystemStats(),
+      stats: {
+        ...getSystemStats(),
+        gpuPercent: currentPcExtra.gpuPercent || 0,
+        cpuTemp: currentPcExtra.cpuTemp || 0,
+        gpuTemp: currentPcExtra.gpuTemp || 0,
+        netDownMbps: currentPcExtra.netDownMbps || 0,
+        netUpMbps: currentPcExtra.netUpMbps || 0,
+      },
       volume: currentVolume.volume,
       muted: currentVolume.muted,
+      micMuted: currentMicMuted,
       mediaInfo: currentMediaInfo,
       obs: obs.getState(),
       toggleStates: store.toggleStates,
@@ -116,22 +130,56 @@ function createApp(opts = {}) {
     };
   }
 
-  // Periodic lightweight stats + Now Playing push (only when awake clients are connected — saves tablet radio/CPU energy)
+  // Periodic lightweight stats + Now Playing + Mic Mute + Lock check (only when awake clients are connected)
   const statsTimer = setInterval(async () => {
     const awakeClients = Array.from(wss.clients).filter((c) => !c.dimmed);
     if (awakeClients.length === 0) return;
     const stats = getSystemStats();
     try {
-      const m = await bridge.getMediaInfo();
+      const [m, mic, ex] = await Promise.all([
+        bridge.getMediaInfo().catch(() => null),
+        bridge.getMicMute().catch(() => null),
+        bridge.getPcExtra().catch(() => null),
+      ]);
       if (m && m.ok) {
         currentMediaInfo = {
           title: m.title || '',
           artist: m.artist || '',
+          album: m.album || '',
           app: m.app || '',
+          playing: Boolean(m.playing),
+          thumbnail: m.thumbnail || '',
         };
       }
+      if (mic && typeof mic.micMuted === 'boolean') {
+        currentMicMuted = mic.micMuted;
+      }
+      if (ex && ex.ok) {
+        currentPcExtra = {
+          pcLocked: Boolean(ex.pcLocked),
+          gpuPercent: ex.gpuPercent || 0,
+          cpuTemp: ex.cpuTemp || 0,
+          gpuTemp: ex.gpuTemp || 0,
+          netDownMbps: ex.netDownMbps || 0,
+          netUpMbps: ex.netUpMbps || 0,
+        };
+        stats.gpuPercent = currentPcExtra.gpuPercent;
+        stats.cpuTemp = currentPcExtra.cpuTemp;
+        stats.gpuTemp = currentPcExtra.gpuTemp;
+        stats.netDownMbps = currentPcExtra.netDownMbps;
+        stats.netUpMbps = currentPcExtra.netUpMbps;
+        if (store.deck.settings && store.deck.settings.autoDimOnLock && currentPcExtra.pcLocked && !lastPcLocked) {
+          wss.broadcast({ type: 'pc_locked', locked: true }, (c) => c.role === 'deck' && !c.dimmed);
+        }
+        lastPcLocked = currentPcExtra.pcLocked;
+      }
     } catch (_) {}
-    wss.broadcast({ type: 'stats', stats, mediaInfo: currentMediaInfo }, (c) => !c.dimmed);
+    wss.broadcast({
+      type: 'stats',
+      stats,
+      mediaInfo: currentMediaInfo,
+      micMuted: currentMicMuted,
+    }, (c) => !c.dimmed);
   }, 3000);
   if (statsTimer.unref) statsTimer.unref();
 
@@ -161,6 +209,35 @@ function createApp(opts = {}) {
   }, 2000);
   if (autoSwitchTimer.unref) autoSwitchTimer.unref();
 
+  // Scheduled Routines (checks every 15s, triggers once per matching minute)
+  const lastScheduleRuns = new Map();
+  const scheduleTimer = setInterval(async () => {
+    const list = store.deck && Array.isArray(store.deck.schedules) ? store.deck.schedules : [];
+    if (list.length === 0) return;
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const curTime = `${hh}:${mm}`;
+    const curDay = now.getDay();
+    const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${curTime}`;
+    for (const sc of list) {
+      if (!sc.enabled || sc.time !== curTime) continue;
+      if (Array.isArray(sc.days) && !sc.days.includes(curDay)) continue;
+      if (lastScheduleRuns.get(sc.id) === minuteKey) continue;
+      lastScheduleRuns.set(sc.id, minuteKey);
+      if (sc.action === 'button' && sc.targetId) {
+        await executor.triggerButton(sc.targetId, { deviceName: 'Schedule: ' + sc.name }).catch(() => {});
+      } else if (sc.action === 'page' && sc.targetId) {
+        wss.broadcast({ type: 'switch_page', pageId: sc.targetId, windowTitle: 'Routine: ' + sc.name }, (c) => c.role === 'deck' && c.authenticated);
+      } else if (sc.action === 'dim') {
+        wss.broadcast({ type: 'pc_locked', locked: true }, (c) => c.role === 'deck' && !c.dimmed);
+      } else if (sc.action === 'lock') {
+        await bridge.systemAction('lock').catch(() => {});
+      }
+    }
+  }, 15000);
+  if (scheduleTimer.unref) scheduleTimer.unref();
+
   // WebSocket handling
   wss.on('connection', (client) => {
     const pinRequired = Boolean(store.deck.settings && store.deck.settings.pin);
@@ -176,6 +253,7 @@ function createApp(opts = {}) {
 
       if (msg.type === 'hello') {
         client.role = msg.role === 'editor' ? 'editor' : 'deck';
+        client.deviceId = String(msg.deviceId || '').slice(0, 48);
         client.deviceName = String(msg.deviceName || (client.role === 'editor' ? 'PC Editor' : 'Tablet')).slice(0, 40);
         if (!pinRequired || msg.role === 'editor' || isAuthorized(client.req, msg.token || msg.pin)) {
           client.authenticated = true;
@@ -278,6 +356,31 @@ function createApp(opts = {}) {
           currentVolume = { volume: res.volume, muted: Boolean(res.muted) };
           wss.broadcast({ type: 'state', volume: currentVolume.volume, muted: currentVolume.muted });
         }
+        return;
+      }
+
+      if (msg.type === 'mouse') {
+        await bridge.mouseControl(msg);
+        return;
+      }
+
+      if (msg.type === 'clipboard_get') {
+        const r = await bridge.getClipboard();
+        client.send({ type: 'clipboard', requestId: msg.requestId, text: (r && r.text) || '' });
+        return;
+      }
+
+      if (msg.type === 'clipboard_set') {
+        const r = await bridge.setClipboard(msg.text || '');
+        client.send({ type: 'result', requestId: msg.requestId, ...r });
+        return;
+      }
+
+      if (msg.type === 'dial_step') {
+        const btnFound = msg.buttonId ? store.findButton(msg.buttonId) : null;
+        const cfg = (btnFound && btnFound.button && btnFound.button.config) || msg.config || {};
+        const r = await executor.executeAction('dial_step', { ...cfg, dir: msg.dir || 'press', value: msg.value });
+        client.send({ type: 'result', requestId: msg.requestId, ...r });
       }
     });
   });
@@ -384,7 +487,7 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
       const ext = path.extname(resolved).toLowerCase();
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
       });
       res.end(data);
     });
@@ -400,6 +503,7 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
         if (req.method === 'GET' && pathname === '/api/health') {
           return sendJson(res, 200, {
             ok: true,
+            hostname: os.hostname(),
             platform: process.platform,
             uptimeSec: Math.floor(process.uptime()),
           });
@@ -408,17 +512,26 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
         if (req.method === 'GET' && pathname === '/api/network') {
           const addr = server.address();
           const activePort = (addr && addr.port) || PORT;
-          const lanAddresses = getLanAddresses(activePort);
+          const lanAddresses = getLanAddresses(activePort).map((iface) => ({
+            ...iface,
+            qrSvg: generateQRSvg(iface.url, { margin: 2, dark: '#0f172a', light: '#ffffff' }),
+            downloadQrSvg: generateQRSvg(`${iface.url}/download`, { margin: 2, dark: '#0f172a', light: '#ffffff' }),
+          }));
           const hostHeader = req.headers.host;
           const primaryUrl = lanAddresses.length
             ? lanAddresses[0].url
             : hostHeader
             ? `http://${hostHeader}`
             : `http://localhost:${activePort}`;
-          const qrSvg = generateQRSvg(primaryUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
+          const qrSvg = lanAddresses.length
+            ? lanAddresses[0].qrSvg
+            : generateQRSvg(primaryUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
           const downloadUrl = `${primaryUrl}/download`;
-          const downloadQrSvg = generateQRSvg(downloadUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
+          const downloadQrSvg = lanAddresses.length
+            ? lanAddresses[0].downloadQrSvg
+            : generateQRSvg(downloadUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
           return sendJson(res, 200, {
+            hostname: os.hostname(),
             port: activePort,
             lanAddresses,
             primaryUrl,
@@ -520,6 +633,26 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           return sendJson(res, 200, { ok: true, page, deck: sanitized });
         }
 
+        if (req.method === 'POST' && pathname === '/api/devices/profile') {
+          const body = await readJsonBody(req);
+          const profile = store.setDeviceProfile(body.deviceKey, body);
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, profile, deck: sanitized });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/packs') {
+          return sendJson(res, 200, { packs: store.getCommunityPacks() });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/packs/install') {
+          const body = await readJsonBody(req);
+          const page = store.installCommunityPack(body.packId);
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, page, deck: sanitized });
+        }
+
         if (req.method === 'GET' && pathname === '/api/state') {
           const clients = Array.from(wss.clients).map((c) => ({
             id: c.id,
@@ -536,6 +669,80 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
         if (req.method === 'GET' && pathname === '/api/windows/apps') {
           const appsRes = await bridge.listInstalledApps();
           return sendJson(res, 200, appsRes);
+        }
+
+        if (req.method === 'GET' && pathname === '/api/windows/audio-devices') {
+          const devRes = await bridge.listAudioDevices();
+          return sendJson(res, 200, devRes);
+        }
+
+        if (req.method === 'GET' && pathname === '/api/clipboard') {
+          const clip = await bridge.getClipboard();
+          return sendJson(res, 200, clip);
+        }
+
+        if (req.method === 'POST' && pathname === '/api/clipboard') {
+          const body = await readJsonBody(req);
+          const clip = await bridge.setClipboard(body.text || '');
+          return sendJson(res, 200, clip);
+        }
+
+        if (req.method === 'GET' && pathname === '/api/network/diagnose') {
+          const addr = server.address();
+          const activePort = (addr && addr.port) || PORT;
+          const lanAddresses = getLanAddresses(activePort);
+          let firewallOk = true;
+          let firewallDetail = 'Non-Windows host';
+          if (process.platform === 'win32') {
+            const fw = await bridge.runShell('netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (TCP 8420)"', 'cmd');
+            firewallOk = Boolean(fw && fw.ok && /8420/.test(fw.stdout || ''));
+            firewallDetail = firewallOk ? 'TCP 8420 rule present' : 'Firewall rule missing — run open-firewall.bat';
+          }
+          const tips = [];
+          if (!firewallOk) tips.push('Run open-firewall.bat as Administrator.');
+          if (lanAddresses.length > 1) tips.push('Multiple network adapters detected — try every URL listed above on your phone/tablet.');
+          tips.push('Ensure your phone/tablet is on the exact same Wi-Fi (not cellular/mobile data) and router AP/Client Isolation is OFF.');
+          return sendJson(res, 200, { ok: true, port: activePort, lanAddresses, firewallOk, firewallDetail, tips });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/network/fix-firewall') {
+          if (process.platform !== 'win32') {
+            return sendJson(res, 200, { ok: true, simulated: true, message: 'Firewall helper runs on Windows hosts' });
+          }
+          const batPath = path.resolve(__dirname, '..', 'open-firewall.bat');
+          const r = await bridge.runShell(`Start-Process -Wait -FilePath '${batPath}' -ArgumentList '--nopause' -Verb RunAs`, 'powershell');
+          return sendJson(res, 200, { ok: Boolean(r && r.ok), message: r && r.ok ? 'Firewall rules updated!' : (r && r.error) || 'Cancelled' });
+        }
+
+        if (req.method === 'GET' && pathname === '/api/live-fetch') {
+          const targetUrl = urlObj.searchParams.get('url') || '';
+          const jsonPath = urlObj.searchParams.get('path') || '';
+          if (!/^https?:\/\//i.test(targetUrl)) {
+            return sendJson(res, 400, { ok: false, error: 'Missing http/https url' });
+          }
+          const val = await new Promise((resolve) => {
+            const mod = targetUrl.startsWith('https:') ? https : http;
+            const r = mod.get(targetUrl, { timeout: 4000, headers: { 'User-Agent': 'TabStreamDeck/1.1' } }, (resp) => {
+              let raw = '';
+              resp.on('data', (c) => { if (raw.length < 131072) raw += c.toString('utf8'); });
+              resp.on('end', () => {
+                let out = raw.trim();
+                if (jsonPath) {
+                  try {
+                    let obj = JSON.parse(raw);
+                    for (const part of jsonPath.split('.').filter(Boolean)) {
+                      obj = obj && obj[part];
+                    }
+                    out = obj !== undefined && obj !== null ? String(obj) : '';
+                  } catch (_) {}
+                }
+                resolve({ ok: resp.statusCode >= 200 && resp.statusCode < 400, value: out.slice(0, 80) });
+              });
+            });
+            r.on('error', (err) => resolve({ ok: false, value: '', error: err.message }));
+            r.on('timeout', () => { r.destroy(); resolve({ ok: false, value: '', error: 'Timeout' }); });
+          });
+          return sendJson(res, 200, val);
         }
 
         if (req.method === 'POST' && pathname === '/api/icons') {
@@ -556,6 +763,29 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           return sendJson(res, 200, { ok: true, ...saved });
         }
 
+        if (req.method === 'GET' && pathname === '/api/obs/inputs') {
+          return sendJson(res, 200, { ok: true, connected: obs.state.connected, inputs: obs.state.inputs || [] });
+        }
+
+        if (req.method === 'GET' && pathname.startsWith('/api/pages/') && pathname.endsWith('/export')) {
+          const pid = decodeURIComponent(pathname.slice('/api/pages/'.length, -'/export'.length));
+          const pkg = store.exportPage(pid);
+          if (!pkg) return sendJson(res, 404, { ok: false, error: 'Page not found' });
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${pid}.deckpage.json"`,
+          });
+          return res.end(JSON.stringify(pkg, null, 2));
+        }
+
+        if (req.method === 'POST' && pathname === '/api/pages/import') {
+          const body = await readJsonBody(req);
+          const page = store.importPage(body);
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, page, deck: sanitized });
+        }
+
         if (req.method === 'POST' && pathname === '/api/trigger') {
           const body = await readJsonBody(req);
           if (!body.fromEditor && !isAuthorized(req, body.pin || body.token)) {
@@ -568,8 +798,9 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
             });
             return sendJson(res, 200, result);
           }
-          if (body.type) {
-            const result = await executor.executeAction(body.type, body.config || {});
+          const actObj = body.action && body.action.type ? body.action : body;
+          if (actObj.type) {
+            const result = await executor.executeAction(actObj.type, actObj.config || {});
             return sendJson(res, 200, result);
           }
           return sendJson(res, 400, { ok: false, error: 'Provide buttonId or type' });
@@ -779,6 +1010,7 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
   function shutdown() {
     clearInterval(statsTimer);
     clearInterval(autoSwitchTimer);
+    clearInterval(scheduleTimer);
     if (discovery) discovery.stop();
     obs.disconnect();
     wss.closeAll();

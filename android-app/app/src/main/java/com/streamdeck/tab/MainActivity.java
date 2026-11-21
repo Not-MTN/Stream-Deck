@@ -1,11 +1,13 @@
 package com.streamdeck.tab;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.DhcpInfo;
 import android.net.wifi.WifiManager;
@@ -29,10 +31,17 @@ import java.io.InputStreamReader;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -45,6 +54,8 @@ public class MainActivity extends Activity {
     private static final String KEY_SAVED_PCS = "saved_pcs";
     private static final int DEFAULT_PORT = 8420;
     private static final int DISCOVERY_PORT = 8421;
+    private static final int REQ_CAMERA_QR = 9001;
+    private static final int REQ_SCAN_QR = 9002;
 
     private WebView webView;
     private PowerManager.WakeLock wakeLock;
@@ -93,6 +104,11 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                if (failingUrl != null && failingUrl.contains("127.0.0.1")) {
+                    // USB cable unplugged — silently fall back to saved Wi-Fi / LAN discovery!
+                    resolveAndLoad(null);
+                    return;
+                }
                 showConnectionSetup("Could not reach " + failingUrl + " (" + description + ")");
             }
         });
@@ -204,22 +220,51 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void showConnectingScreen(final String statusText) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
+                        "<style>body{background:#000;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;}" +
+                        ".card{padding:26px 24px;border:1px solid #1e293b;border-radius:18px;background:linear-gradient(180deg,#0e1420,#080b10);max-width:340px;width:90%;}" +
+                        ".dot{width:12px;height:12px;border-radius:50%;background:#10b981;margin:0 auto 12px;box-shadow:0 0 12px #10b981;}" +
+                        "h3{margin:0 0 8px 0;font-size:18px;letter-spacing:0.3px;}p{margin:0;font-size:13px;color:#94a3b8;}</style></head><body>" +
+                        "<div class='card'><div class='dot'></div><h3>Stream Deck</h3><p>" + statusText + "</p></div></body></html>";
+                webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+            }
+        });
+    }
+
     private void resolveAndLoad(Intent intent) {
         final String explicitUrl = intent != null ? intent.getStringExtra("deck_url") : null;
-        if (explicitUrl != null && explicitUrl.startsWith("http")) {
-            saveWifiUrlIfLan(explicitUrl);
-            webView.loadUrl(explicitUrl);
-            return;
+        final String wifiFallbackUrl = intent != null ? intent.getStringExtra("wifi_url") : null;
+        if (wifiFallbackUrl != null && wifiFallbackUrl.startsWith("http")) {
+            saveWifiUrlIfLan(wifiFallbackUrl);
         }
 
-        // 1. Probe USB Cable tunnel (127.0.0.1:8420 via adb reverse)
-        // 2. Probe saved Wi-Fi URL
-        // 3. Auto-discover PC on LAN via UDP broadcast port 8421
+        showConnectingScreen("Finding your Windows PC over USB or Wi-Fi...");
+
+        // 1. Explicit intent URL if reachable
+        // 2. USB Cable tunnel (127.0.0.1:8420 via adb reverse)
+        // 3. Explicit wifi_url fallback / saved Wi-Fi URL
+        // 4. Auto-discover PC on LAN via UDP broadcast port 8421
+        // 5. Fast parallel /24 HTTP subnet scan across all local interfaces
         new Thread(new Runnable() {
             @Override
             public void run() {
+                if (explicitUrl != null && explicitUrl.startsWith("http") && isUrlReachable(explicitUrl, 600)) {
+                    saveWifiUrlIfLan(explicitUrl);
+                    loadOnUi(explicitUrl);
+                    return;
+                }
+
                 if (isPortReachable("127.0.0.1", DEFAULT_PORT, 450)) {
                     loadOnUi("http://127.0.0.1:" + DEFAULT_PORT + "/");
+                    return;
+                }
+
+                if (wifiFallbackUrl != null && wifiFallbackUrl.startsWith("http") && isUrlReachable(wifiFallbackUrl, 700)) {
+                    loadOnUi(wifiFallbackUrl);
                     return;
                 }
 
@@ -254,29 +299,72 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private String scanSubnetForPc() {
+    private List<String> getLocalIpv4Addresses() {
+        List<String> ips = new ArrayList<String>();
         try {
-            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm == null) return null;
-            int ipInt = wm.getConnectionInfo().getIpAddress();
-            if (ipInt == 0) return null;
-            final String prefix = (ipInt & 0xff) + "." + ((ipInt >> 8) & 0xff) + "." + ((ipInt >> 16) & 0xff) + ".";
-            final AtomicReference<String> found = new AtomicReference<String>(null);
-            ExecutorService pool = Executors.newFixedThreadPool(24);
-            for (int i = 1; i <= 254; i++) {
-                final String host = prefix + i;
-                pool.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (found.get() != null) return;
-                        if (isPortReachable(host, DEFAULT_PORT, 220) && isStreamDeckHealth(host, DEFAULT_PORT)) {
-                            found.compareAndSet(null, "http://" + host + ":" + DEFAULT_PORT + "/");
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface nif = ifaces.nextElement();
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                Enumeration<InetAddress> addrs = nif.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress addr = addrs.nextElement();
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                        String ip = addr.getHostAddress();
+                        if (ip != null && !ip.startsWith("169.254.") && !ips.contains(ip)) {
+                            ips.add(ip);
                         }
                     }
-                });
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                int ipInt = wm.getConnectionInfo().getIpAddress();
+                if (ipInt != 0) {
+                    String wifiIp = (ipInt & 0xff) + "." + ((ipInt >> 8) & 0xff) + "." + ((ipInt >> 16) & 0xff) + "." + ((ipInt >> 24) & 0xff);
+                    if (!ips.contains(wifiIp)) ips.add(0, wifiIp);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return ips;
+    }
+
+    private String scanSubnetForPc() {
+        try {
+            List<String> localIps = getLocalIpv4Addresses();
+            if (localIps.isEmpty()) return null;
+
+            Set<String> prefixes = new LinkedHashSet<String>();
+            for (String ip : localIps) {
+                int lastDot = ip.lastIndexOf('.');
+                if (lastDot > 0) {
+                    prefixes.add(ip.substring(0, lastDot + 1));
+                }
+            }
+            if (prefixes.isEmpty()) return null;
+
+            final AtomicReference<String> found = new AtomicReference<String>(null);
+            ExecutorService pool = Executors.newFixedThreadPool(48);
+            for (final String prefix : prefixes) {
+                for (int i = 1; i <= 254; i++) {
+                    final String host = prefix + i;
+                    pool.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (found.get() != null) return;
+                            if (isPortReachable(host, DEFAULT_PORT, 180) && isStreamDeckHealth(host, DEFAULT_PORT)) {
+                                found.compareAndSet(null, "http://" + host + ":" + DEFAULT_PORT + "/");
+                            }
+                        }
+                    });
+                }
             }
             pool.shutdown();
-            pool.awaitTermination(2500, TimeUnit.MILLISECONDS);
+            pool.awaitTermination(3800, TimeUnit.MILLISECONDS);
             pool.shutdownNow();
             return found.get();
         } catch (Exception e) {
@@ -351,9 +439,29 @@ public class MainActivity extends Activity {
             socket.receive(resp);
             String raw = new String(resp.getData(), 0, resp.getLength(), "UTF-8");
             JSONObject obj = new JSONObject(raw);
-            String url = obj.optString("primaryUrl", "");
-            if (!url.isEmpty() && !url.endsWith("/")) url += "/";
-            return url;
+            int port = obj.optInt("port", DEFAULT_PORT);
+            List<String> candidates = new ArrayList<String>();
+            if (resp.getAddress() != null) {
+                String senderIp = resp.getAddress().getHostAddress();
+                if (senderIp != null && !senderIp.isEmpty()) {
+                    candidates.add("http://" + senderIp + ":" + port + "/");
+                }
+            }
+            String pUrl = obj.optString("primaryUrl", "");
+            if (!pUrl.isEmpty()) candidates.add(pUrl.endsWith("/") ? pUrl : pUrl + "/");
+            JSONArray urlsArr = obj.optJSONArray("urls");
+            if (urlsArr != null) {
+                for (int i = 0; i < urlsArr.length(); i++) {
+                    String u = urlsArr.optString(i, "");
+                    if (!u.isEmpty()) candidates.add(u.endsWith("/") ? u : u + "/");
+                }
+            }
+            for (String cand : candidates) {
+                if (isUrlReachable(cand, 400)) {
+                    return cand;
+                }
+            }
+            return candidates.isEmpty() ? null : candidates.get(0);
         } catch (Exception e) {
             return null;
         } finally {
@@ -428,26 +536,66 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {}
 
+        List<String> myIps = getLocalIpv4Addresses();
+        String myIp = myIps.isEmpty() ? "" : myIps.get(0);
+        String prefixHint = "";
+        if (!myIp.isEmpty() && myIp.lastIndexOf('.') > 0) {
+            prefixHint = " · Quick tip: type just the last number (e.g. <b>8</b> for " + myIp.substring(0, myIp.lastIndexOf('.') + 1) + "8)";
+        }
+        String myIpHint = myIps.isEmpty()
+                ? "No Wi-Fi IP detected — connect your phone/tablet to the same Wi-Fi as your PC."
+                : "Your device IP: <b>" + myIp + "</b>" + prefixHint;
+
         String safeErr = errMsg == null ? "" : errMsg.replace("<", "&lt;").replace(">", "&gt;");
         String safeSaved = saved.replace("\"", "&quot;");
         String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
                 "<style>body{background:#000;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:12px;}" +
-                ".box{width:380px;max-width:100%;padding:20px;border:1px solid #1e293b;border-radius:14px;background:#0a0d12;}" +
-                "h2{margin:0 0 8px 0;font-size:18px;}p{font-size:13px;color:#94a3b8;margin:4px 0 10px;}" +
-                "input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#000;color:#fff;font-size:14px;margin:8px 0;}" +
-                "button{width:100%;padding:11px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;margin-top:6px;}" +
-                ".sec{background:#1e293b;}.grn{background:#059669;}.pcs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}" +
-                ".pc{width:auto;padding:6px 10px;background:#172554;border:1px solid #3b82f6;font-size:12px;margin-top:0;}" +
-                ".err{color:#f87171;font-size:12px;margin-top:6px;}</style></head><body>" +
-                "<div class='box'><h2>Connect Stream Deck</h2>" +
-                "<p>Plug in via USB, scan your Wi-Fi automatically, or pick a saved PC:</p>" +
+                ".box{width:410px;max-width:100%;padding:20px;border:1px solid #1e293b;border-radius:20px;background:linear-gradient(180deg,#0f1623,#070a0f);}" +
+                "h2{margin:0 0 4px 0;font-size:20px;}p{font-size:13px;color:#94a3b8;margin:4px 0 10px;}" +
+                ".ip{font-size:12px;color:#60a5fa;margin-bottom:10px;line-height:1.4;background:#0a1220;border:1px solid #1e293b;padding:8px 10px;border-radius:10px;}" +
+                ".sec-card{background:#090d16;border:1px solid #1e293b;border-radius:12px;padding:10px;margin-top:8px;}" +
+                ".lbl{font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:6px;letter-spacing:0.5px;}" +
+                "input{width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:1px solid #334155;background:#020408;color:#fff;font-size:14px;margin:4px 0;}" +
+                "button{width:100%;padding:12px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;margin-top:6px;}" +
+                ".sec{background:#1e293b;}.grn{background:#059669;}.pur{background:#7c3aed;}.pcs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;}" +
+                ".pc{width:auto;padding:8px 12px;background:#0f2942;border:1px solid #3b82f6;font-size:12px;margin-top:0;border-radius:8px;}" +
+                ".err{color:#f87171;font-size:12px;margin-top:8px;}</style></head><body>" +
+                "<div class='box'><h2>Connect to Your PC</h2>" +
+                "<p>Make sure your device and Windows PC are on the same Wi-Fi, or plug in via USB.</p>" +
+                "<div class='ip'>" + myIpHint + "</div>" +
+                "<div id='found-pcs' class='pcs'></div>" +
                 (savedHtml.length() > 0 ? "<div class='pcs'>" + savedHtml.toString() + "</div>" : "") +
-                "<input id='u' type='url' value=\"" + safeSaved + "\" placeholder='http://192.168.1.42:8420/'>" +
-                "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect to URL</button>" +
-                "<button class='grn' id='scanBtn' onclick=\"this.textContent='Scanning Wi-Fi...';AndroidBridge.scanSubnet()\">Scan Wi-Fi Network for PC</button>" +
-                "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Retry USB / Auto-Discover</button>" +
+                "<button class='pur' onclick=\"AndroidBridge.startQrScan()\">1. Scan QR Code from PC Studio</button>" +
+                "<button class='grn' id='scanBtn' onclick=\"this.textContent='Searching Wi-Fi...';AndroidBridge.scanSubnet()\">2. Auto-Find PC on Wi-Fi</button>" +
+                "<div class='sec-card'><div class='lbl'>3. Or Enter PC IP / Last Number</div>" +
+                "<input id='u' type='text' value=\"" + safeSaved + "\" placeholder='192.168.1.8 or just last number (e.g. 8)'>" +
+                "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect</button></div>" +
+                "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Retry USB Cable Connection</button>" +
                 "<div class='err'>" + safeErr + "</div></div></body></html>";
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+        autoPopulateFoundPcs();
+    }
+
+    private void autoPopulateFoundPcs() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String found = discoverPcUrlOnLan();
+                if (found != null && !found.isEmpty()) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            String safe = found.replace("'", "");
+                            String label = safe.replace("http://", "").replace("/", "");
+                            String js = "var el=document.getElementById('found-pcs');if(el){el.innerHTML=\"<button class='pc' style='background:#064e3b;border-color:#10b981;' onclick=\\\"AndroidBridge.switchPc('" + safe + "')\\\">Found: " + label + "</button>\";}";
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                                webView.evaluateJavascript(js, null);
+                            }
+                        }
+                    });
+                }
+            }
+        }).start();
     }
 
     public class AndroidBridge {
@@ -500,7 +648,25 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     String clean = url == null ? "" : url.trim();
-                    if (!clean.startsWith("http")) clean = "http://" + clean;
+                    if (clean.isEmpty()) return;
+                    // Short-IP helper: if user typed ".8" or "8", expand using device's Wi-Fi subnet!
+                    if (clean.matches("^\\.?\\d{1,3}$")) {
+                        String oct = clean.replace(".", "");
+                        List<String> myIps = getLocalIpv4Addresses();
+                        if (!myIps.isEmpty() && myIps.get(0).lastIndexOf('.') > 0) {
+                            String prefix = myIps.get(0).substring(0, myIps.get(0).lastIndexOf('.') + 1);
+                            clean = prefix + oct;
+                        }
+                    }
+                    if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+                        clean = "http://" + clean;
+                    }
+                    // Auto-append :8420 if the user only entered an IP/host like 192.168.1.8
+                    if (!clean.matches("^https?://[^/]+:\\d+.*")) {
+                        clean = clean.replaceAll("/+$", "") + ":" + DEFAULT_PORT + "/";
+                    } else if (!clean.endsWith("/")) {
+                        clean += "/";
+                    }
                     saveWifiUrlIfLan(clean);
                     webView.loadUrl(clean);
                 }
@@ -556,6 +722,53 @@ public class MainActivity extends Activity {
                     showConnectionSetup("");
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void startQrScan() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                            checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_QR);
+                        return;
+                    }
+                    launchQrScanner();
+                }
+            });
+        }
+    }
+
+    private void launchQrScanner() {
+        try {
+            Intent i = new Intent(this, QrScanActivity.class);
+            startActivityForResult(i, REQ_SCAN_QR);
+        } catch (Exception e) {
+            showConnectionSetup("Could not open camera QR scanner: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_CAMERA_QR) {
+            if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                launchQrScanner();
+            } else {
+                showConnectionSetup("Camera permission denied. Type your PC IP or tap Scan Wi-Fi instead.");
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SCAN_QR && resultCode == RESULT_OK && data != null) {
+            String qrText = data.getStringExtra("qr_text");
+            if (qrText != null && !qrText.trim().isEmpty()) {
+                new AndroidBridge().connectUrl(qrText.trim());
+            }
         }
     }
 }

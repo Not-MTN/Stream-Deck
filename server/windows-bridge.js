@@ -122,8 +122,33 @@ public class DeckWin32 {
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+    [DllImport("user32.dll")]
+    public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
+
     public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
+    public const uint MOUSEEVENTF_MOVE = 0x0001;
+    public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    public const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    public const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    public const uint MOUSEEVENTF_WHEEL = 0x0800;
+
+    public static void MoveMouse(int dx, int dy) {
+        mouse_event(MOUSEEVENTF_MOVE, dx, dy, 0, UIntPtr.Zero);
+    }
+
+    public static void MouseClick(string btn) {
+        if (btn == "right") {
+            mouse_event(MOUSEEVENTF_RIGHTDOWN | MOUSEEVENTF_RIGHTUP, 0, 0, 0, UIntPtr.Zero);
+        } else {
+            mouse_event(MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+        }
+    }
+
+    public static void MouseScroll(int delta) {
+        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, (uint)delta, UIntPtr.Zero);
+    }
 
     public static void SendCombo(byte[] vks) {
         foreach (byte vk in vks) {
@@ -175,11 +200,56 @@ interface IAudioEndpointVolume {
 [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IMMDevice {
     int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    int OpenPropertyStore(int stgmAccess, out IPropertyStore ppProperties);
+    int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+    int GetState(out int pdwState);
 }
+
+[Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceCollection {
+    int GetCount(out uint pcDevices);
+    int Item(uint nDevice, out IMMDevice ppDevice);
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct PROPERTYKEY {
+    public Guid fmtid;
+    public uint pid;
+}
+
+[StructLayout(LayoutKind.Explicit)]
+public struct PROPVARIANT {
+    [FieldOffset(0)] public ushort vt;
+    [FieldOffset(8)] public IntPtr pwszVal;
+}
+
+[Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPropertyStore {
+    int GetCount(out uint cProps);
+    int GetAt(uint iProp, out PROPERTYKEY pkey);
+    int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+}
+
+[Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPolicyConfig {
+    int GetMixFormat(string pszDeviceName, IntPtr ppFormat);
+    int GetDeviceFormat(string pszDeviceName, int bDefault, IntPtr ppFormat);
+    int ResetDeviceFormat(string pszDeviceName);
+    int GetProcessingPeriod(string pszDeviceName, int bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
+    int SetProcessingPeriod(string pszDeviceName, IntPtr pmftPeriod);
+    int GetShareMode(string pszDeviceName, IntPtr pMode);
+    int SetShareMode(string pszDeviceName, IntPtr mode);
+    int GetPropertyValue(string pszDeviceName, int bFxStore, ref PROPERTYKEY key, out PROPVARIANT pv);
+    int SetPropertyValue(string pszDeviceName, int bFxStore, ref PROPERTYKEY key, ref PROPVARIANT pv);
+    int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, int eRole);
+}
+
+[ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
+class CPolicyConfigClient {}
 
 [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IMMDeviceEnumerator {
-    int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
+    int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IMMDeviceCollection ppDevices);
     int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
 }
 
@@ -318,6 +388,105 @@ public class DeckAudio {
         }
         return matchedCount > 0 ? lastVol : -1;
     }
+
+    public static bool GetMicMute() {
+        try {
+            var enumerator = new MMDeviceEnumeratorCom() as IMMDeviceEnumerator;
+            IMMDevice dev;
+            enumerator.GetDefaultAudioEndpoint(1, 0, out dev);
+            Guid iid = typeof(IAudioEndpointVolume).GUID;
+            object epv;
+            dev.Activate(ref iid, 23, IntPtr.Zero, out epv);
+            bool m;
+            ((IAudioEndpointVolume)epv).GetMute(out m);
+            return m;
+        } catch { return false; }
+    }
+
+    public static bool SetMicMute(bool mute) {
+        try {
+            var enumerator = new MMDeviceEnumeratorCom() as IMMDeviceEnumerator;
+            IMMDevice dev;
+            enumerator.GetDefaultAudioEndpoint(1, 0, out dev);
+            Guid iid = typeof(IAudioEndpointVolume).GUID;
+            object epv;
+            dev.Activate(ref iid, 23, IntPtr.Zero, out epv);
+            Guid g = Guid.Empty;
+            ((IAudioEndpointVolume)epv).SetMute(mute, ref g);
+            return GetMicMute();
+        } catch { return false; }
+    }
+
+    public static System.Collections.Generic.List<string[]> ListPlaybackDevices(out string defaultId) {
+        defaultId = "";
+        var list = new System.Collections.Generic.List<string[]>();
+        try {
+            var enumerator = new MMDeviceEnumeratorCom() as IMMDeviceEnumerator;
+            try {
+                IMMDevice defDev;
+                enumerator.GetDefaultAudioEndpoint(0, 0, out defDev);
+                if (defDev != null) defDev.GetId(out defaultId);
+            } catch {}
+            IMMDeviceCollection col;
+            enumerator.EnumAudioEndpoints(0, 1, out col);
+            uint count;
+            col.GetCount(out count);
+            PROPERTYKEY pkey = new PROPERTYKEY {
+                fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"),
+                pid = 14
+            };
+            for (uint i = 0; i < count; i++) {
+                IMMDevice d;
+                col.Item(i, out d);
+                string id = "";
+                d.GetId(out id);
+                string name = id;
+                try {
+                    IPropertyStore ps;
+                    d.OpenPropertyStore(0, out ps);
+                    PROPVARIANT pv;
+                    ps.GetValue(ref pkey, out pv);
+                    if (pv.vt == 31 && pv.pwszVal != IntPtr.Zero) {
+                        name = Marshal.PtrToStringUni(pv.pwszVal);
+                    }
+                } catch {}
+                list.Add(new string[] { id, name });
+            }
+        } catch {}
+        return list;
+    }
+
+    public static string SwitchPlaybackDevice(string matchName) {
+        string defId;
+        var list = ListPlaybackDevices(out defId);
+        if (list.Count == 0) return "";
+        string targetId = "";
+        string targetName = "";
+        if (!string.IsNullOrEmpty(matchName)) {
+            string needle = matchName.ToLowerInvariant();
+            foreach (var item in list) {
+                if (item[1].ToLowerInvariant().Contains(needle) || item[0].ToLowerInvariant() == needle) {
+                    targetId = item[0];
+                    targetName = item[1];
+                    break;
+                }
+            }
+        } else {
+            int curIdx = -1;
+            for (int i = 0; i < list.Count; i++) {
+                if (list[i][0] == defId) { curIdx = i; break; }
+            }
+            int nextIdx = (curIdx + 1) % list.Count;
+            targetId = list[nextIdx][0];
+            targetName = list[nextIdx][1];
+        }
+        if (string.IsNullOrEmpty(targetId)) return "";
+        var cfg = (IPolicyConfig)(new CPolicyConfigClient());
+        cfg.SetDefaultEndpoint(targetId, 0);
+        cfg.SetDefaultEndpoint(targetId, 1);
+        cfg.SetDefaultEndpoint(targetId, 2);
+        return targetName;
+    }
 }
 "@
 
@@ -427,66 +596,80 @@ while ($true) {
                 $target = [Environment]::ExpandEnvironmentVariables([string]$req.target)
                 $args = [string]$req.args
                 $resolved = $target
-                if ($target -notmatch '^[a-zA-Z]+://' -and -not (Test-Path $target)) {
+                $found = $false
+                if ($target -match '^[a-zA-Z]+://') {
+                    $found = $true
+                } elseif (Test-Path $target) {
+                    $found = $true
+                } else {
                     $cmdObj = Get-Command $target -ErrorAction SilentlyContinue
                     if ($cmdObj) {
                         $resolved = $cmdObj.Source
+                        $found = $true
                     } else {
                         $base = $target -replace '\.exe$',''
-                        $candidates = @(
-                            "$env:LOCALAPPDATA\Microsoft\WindowsApps\$base.exe",
-                            "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe",
-                            "$env:APPDATA\Spotify\Spotify.exe",
-                            "$env:LOCALAPPDATA\Discord\Update.exe"
-                        )
+                        $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
                         if ($base -match 'discord') {
                             $disc = "$env:LOCALAPPDATA\Discord\Update.exe"
-                            if (Test-Path $disc) { $resolved = $disc; if (-not $args) { $args = '--processStart Discord.exe' } }
+                            if (Test-Path $disc) { $resolved = $disc; $found = $true; if (-not $args) { $args = '--processStart Discord.exe' } }
                         } elseif ($base -match 'telegram') {
-                            $tgPaths = @("$env:APPDATA\Telegram Desktop\Telegram.exe", "$env:LOCALAPPDATA\Telegram Desktop\Telegram.exe")
-                            $tgHit = $tgPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-                            if ($tgHit) { $resolved = $tgHit }
-                            else {
-                                $lnk = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter "*Telegram*.lnk" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-                                if ($lnk) { $resolved = $lnk.FullName } else { $resolved = 'tg://' }
-                            }
+                            $tgHit = @("$env:APPDATA\Telegram Desktop\Telegram.exe", "$env:LOCALAPPDATA\Telegram Desktop\Telegram.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($tgHit) { $resolved = $tgHit; $found = $true }
                         } elseif ($base -match 'steam') {
-                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-                            $stPaths = @("$pf86\Steam\steam.exe", "$env:ProgramFiles\Steam\steam.exe")
-                            $stHit = $stPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-                            if ($stHit) { $resolved = $stHit } else { $resolved = 'steam://open/main' }
+                            $stHit = @("$pf86\Steam\steam.exe", "$env:ProgramFiles\Steam\steam.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($stHit) { $resolved = $stHit; $found = $true } else { $resolved = 'steam://open/main'; $found = $true }
                         } elseif ($base -match 'spotify') {
-                            $spPaths = @("$env:APPDATA\Spotify\Spotify.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\Spotify.exe")
-                            $spHit = $spPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-                            if ($spHit) { $resolved = $spHit } else { $resolved = 'spotify:' }
+                            $spHit = @("$env:APPDATA\Spotify\Spotify.exe", "$env:LOCALAPPDATA\Microsoft\WindowsApps\Spotify.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($spHit) { $resolved = $spHit; $found = $true }
                         } elseif ($base -match 'chrome') {
-                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-                            $chPaths = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe")
-                            $chHit = $chPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-                            if ($chHit) { $resolved = $chHit }
+                            $chHit = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($chHit) { $resolved = $chHit; $found = $true }
                         } elseif ($base -match 'obs') {
-                            $obsExe = "$env:ProgramFiles\obs-studio\bin\\64bit\obs64.exe"
-                            if (Test-Path $obsExe) { $resolved = $obsExe }
+                            $obsExe = @("$env:ProgramFiles\obs-studio\bin\\64bit\obs64.exe", "$pf86\obs-studio\bin\\64bit\obs64.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($obsExe) { $resolved = $obsExe; $found = $true }
                         } elseif ($base -match 'vlc') {
-                            $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-                            $vlcPaths = @("$env:ProgramFiles\VideoLAN\VLC\vlc.exe", "$pf86\VideoLAN\VLC\vlc.exe")
-                            $vlcHit = $vlcPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-                            if ($vlcHit) { $resolved = $vlcHit }
-                        } elseif ($base -match 'whatsapp') {
-                            $resolved = 'whatsapp://'
+                            $vlcHit = @("$env:ProgramFiles\VideoLAN\VLC\vlc.exe", "$pf86\VideoLAN\VLC\vlc.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                            if ($vlcHit) { $resolved = $vlcHit; $found = $true }
                         } elseif ($base -match '^(code|vscode)$' -and (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) {
                             $resolved = "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe"
-                        } else {
+                            $found = $true
+                        }
+                        if (-not $found) {
+                            foreach ($regRoot in @("HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths", "HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths")) {
+                                $rp = Get-ItemProperty -Path "$regRoot\$base.exe" -ErrorAction SilentlyContinue
+                                if ($rp -and $rp.'(default)') {
+                                    $cand = [string]$rp.'(default)' -replace '"',''
+                                    if (Test-Path $cand) { $resolved = $cand; $found = $true; break }
+                                }
+                            }
+                        }
+                        if (-not $found) {
                             $lnk = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter "*$base*.lnk" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-                            if ($lnk) { $resolved = $lnk.FullName }
+                            if ($lnk) { $resolved = $lnk.FullName; $found = $true }
+                        }
+                        if (-not $found) {
+                            $uwp = Get-StartApps -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*$base*" } | Select-Object -First 1
+                            if ($uwp -and $uwp.AppID) {
+                                $resolved = "explorer.exe"
+                                $args = "shell:AppsFolder\$($uwp.AppID)"
+                                $found = $true
+                            }
+                        }
+                        if (-not $found -and $base -match 'spotify|whatsapp|telegram') {
+                            $uriMap = @{ 'spotify'='spotify:'; 'whatsapp'='whatsapp://'; 'telegram'='tg://' }
+                            foreach ($k in $uriMap.Keys) {
+                                if ($base -match $k) { $resolved = $uriMap[$k]; $found = $true; break }
+                            }
                         }
                     }
                 }
-                if ($args) {
-                    Start-Process -FilePath $resolved -ArgumentList $args
-                } else {
-                    Start-Process -FilePath $resolved
+                $spParams = @{ FilePath = $resolved; ErrorAction = 'Stop' }
+                if ($args) { $spParams.ArgumentList = $args }
+                if ($resolved -notmatch '^[a-zA-Z]+://' -and $resolved -notmatch '\.lnk$' -and (Test-Path $resolved -PathType Leaf)) {
+                    $wd = Split-Path -Parent $resolved
+                    if ($wd) { $spParams.WorkingDirectory = $wd }
                 }
+                Start-Process @spParams
                 $res.message = "Launched $target"
             }
             'spotify_control' {
@@ -502,28 +685,32 @@ while ($true) {
                         if ($spExe) { Start-Process -FilePath $spExe } else { Start-Process 'spotify:' }
                         $res.message = 'Launched Spotify'
                     }
-                } elseif ($act -in @('play_pause','next','prev','mute','vol_up','vol_down')) {
+                } elseif ($act -in @('vol_up','vol_down','mute')) {
+                    # Silent background per-app audio control — never steals window focus!
+                    $mutedOut = $false
+                    $mode = if ($act -eq 'mute') { 'mute' } else { 'delta' }
+                    $val = if ($act -eq 'vol_up') { 10 } elseif ($act -eq 'vol_down') { -10 } else { 0 }
+                    $newLvl = [DeckAudio]::AdjustAppVolume('Spotify', $mode, $val, [ref]$mutedOut)
+                    if ($newLvl -ge 0) {
+                        $res.appVolume = $newLvl
+                        $res.muted = $mutedOut
+                        $res.message = "Spotify: $(if ($mutedOut) { 'Muted' } else { "$newLvl%" })"
+                    } else {
+                        $vkMap = @{ 'mute'=0xAD; 'vol_up'=0xAF; 'vol_down'=0xAE }
+                        [DeckWin32]::TapKey([byte]$vkMap[$act])
+                        $res.message = "Spotify: $act"
+                    }
+                } elseif ($act -in @('play_pause','next','prev')) {
                     $appCmdMap = @{
                         'play_pause' = 0xE0000
                         'next'       = 0xB0000
                         'prev'       = 0xC0000
-                        'mute'       = 0x80000
-                        'vol_down'   = 0x90000
-                        'vol_up'     = 0xA0000
                     }
-                    if ($spProc -and $act -in @('play_pause','next','prev')) {
+                    if ($spProc) {
                         [DeckWin32]::SendMessage($spProc.MainWindowHandle, 0x0319, [IntPtr]::Zero, [IntPtr]$appCmdMap[$act]) | Out-Null
                     } else {
-                        if ($spProc -and $act -in @('vol_up','vol_down')) {
-                            [DeckWin32]::ShowWindow($spProc.MainWindowHandle, 9) | Out-Null
-                            [DeckWin32]::SetForegroundWindow($spProc.MainWindowHandle) | Out-Null
-                            Start-Sleep -Milliseconds 60
-                            if ($act -eq 'vol_up') { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x26)) }
-                            else { [DeckWin32]::SendCombo([byte[]]@(0x11, 0x28)) }
-                        } else {
-                            $vkMap = @{ 'play_pause'=0xB3; 'next'=0xB0; 'prev'=0xB1; 'mute'=0xAD; 'vol_up'=0xAF; 'vol_down'=0xAE }
-                            [DeckWin32]::TapKey([byte]$vkMap[$act])
-                        }
+                        $vkMap = @{ 'play_pause'=0xB3; 'next'=0xB0; 'prev'=0xB1 }
+                        [DeckWin32]::TapKey([byte]$vkMap[$act])
                     }
                     $res.message = "Spotify: $act"
                 } else {
@@ -572,19 +759,200 @@ while ($true) {
             'media_info' {
                 $title = ''
                 $artist = ''
+                $album = ''
                 $app = ''
-                $sp = Get-Process -Name 'Spotify' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
-                if ($sp -and $sp.MainWindowTitle -and $sp.MainWindowTitle -notmatch '^Spotify') {
-                    $parts = $sp.MainWindowTitle -split ' - ', 2
-                    if ($parts.Count -eq 2) {
-                        $artist = $parts[0].Trim()
-                        $title = $parts[1].Trim()
-                        $app = 'Spotify'
+                $playing = $false
+                $thumb = ''
+                try {
+                    Add-Type -AssemblyName System.Runtime.WindowsRuntime -ErrorAction SilentlyContinue
+                    $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation*' })[0]
+                    $sm = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+                    $mgrTask = $asTaskGeneric.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]).Invoke($null, @($sm::RequestAsync()))
+                    $mgr = $mgrTask.GetAwaiter().GetResult()
+                    $cur = $mgr.GetCurrentSession()
+                    if ($cur) {
+                        $pb = $cur.GetPlaybackInfo()
+                        $playing = ($pb -and $pb.PlaybackStatus -eq 'Playing')
+                        $app = [string]$cur.SourceAppUserModelId
+                        if ($app -match 'Spotify') { $app = 'Spotify' }
+                        $propsTask = $asTaskGeneric.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]).Invoke($null, @($cur.TryGetMediaPropertiesAsync()))
+                        $props = $propsTask.GetAwaiter().GetResult()
+                        if ($props) {
+                            $title = [string]$props.Title
+                            $artist = [string]$props.Artist
+                            $album = [string]$props.AlbumTitle
+                            $key = "$artist|$title"
+                            if ($key -ne '|' -and $script:LastArtKey -ne $key -and $props.Thumbnail) {
+                                try {
+                                    $stTask = $asTaskGeneric.MakeGenericMethod([Windows.Storage.Streams.IRandomAccessStreamWithContentType]).Invoke($null, @($props.Thumbnail.OpenReadAsync()))
+                                    $st = $stTask.GetAwaiter().GetResult()
+                                    if ($st -and $st.Size -gt 0 -and $st.Size -lt 262144) {
+                                        $netSt = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($st)
+                                        $ms = New-Object System.IO.MemoryStream
+                                        $netSt.CopyTo($ms)
+                                        $script:LastArtData = 'data:image/jpeg;base64,' + [Convert]::ToBase64String($ms.ToArray())
+                                        $script:LastArtKey = $key
+                                        $ms.Dispose()
+                                        $netSt.Dispose()
+                                    }
+                                } catch {}
+                            }
+                            if ($script:LastArtKey -eq $key) { $thumb = $script:LastArtData }
+                        }
+                    }
+                } catch {}
+                if (-not $title) {
+                    $sp = Get-Process -Name 'Spotify' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
+                    if ($sp -and $sp.MainWindowTitle -and $sp.MainWindowTitle -notmatch '^Spotify') {
+                        $parts = $sp.MainWindowTitle -split ' - ', 2
+                        if ($parts.Count -eq 2) {
+                            $artist = $parts[0].Trim()
+                            $title = $parts[1].Trim()
+                            $app = 'Spotify'
+                            $playing = $true
+                        }
                     }
                 }
                 $res.title = $title
                 $res.artist = $artist
+                $res.album = $album
                 $res.app = $app
+                $res.playing = $playing
+                $res.thumbnail = $thumb
+            }
+            'mic_get' {
+                $res.micMuted = [DeckAudio]::GetMicMute()
+            }
+            'mic_toggle' {
+                $cur = [DeckAudio]::GetMicMute()
+                $next = [DeckAudio]::SetMicMute(-not $cur)
+                $res.micMuted = $next
+                $res.message = if ($next) { 'Microphone Muted' } else { 'Microphone Live' }
+            }
+            'mic_set' {
+                $next = [DeckAudio]::SetMicMute([bool]$req.muted)
+                $res.micMuted = $next
+                $res.message = if ($next) { 'Microphone Muted' } else { 'Microphone Live' }
+            }
+            'audio_devices' {
+                $defId = ''
+                $devs = [DeckAudio]::ListPlaybackDevices([ref]$defId)
+                $res.defaultId = $defId
+                $res.devices = @($devs | ForEach-Object { @{ id = $_[0]; name = $_[1]; isDefault = ($_[0] -eq $defId) } })
+            }
+            'audio_set' {
+                $picked = [DeckAudio]::SwitchPlaybackDevice([string]$req.deviceName)
+                if ($picked) {
+                    $res.deviceName = $picked
+                    $res.message = "Audio Output: $picked"
+                } else {
+                    $res.ok = $false
+                    $res.error = 'No matching playback device found'
+                }
+            }
+            'mouse' {
+                switch ([string]$req.action) {
+                    'move' { [DeckWin32]::MoveMouse([int]$req.dx, [int]$req.dy) }
+                    'click' { [DeckWin32]::MouseClick([string]$req.button) }
+                    'scroll' { [DeckWin32]::MouseScroll([int]$req.delta) }
+                    'key' {
+                        $k = [string]$req.key
+                        if ($k -eq 'enter') { [DeckWin32]::TapKey(0x0D) }
+                        elseif ($k -eq 'backspace') { [DeckWin32]::TapKey(0x08) }
+                        elseif ($k -eq 'esc') { [DeckWin32]::TapKey(0x1B) }
+                    }
+                }
+            }
+            'clipboard_get' {
+                $res.text = if ([System.Windows.Forms.Clipboard]::ContainsText()) { [System.Windows.Forms.Clipboard]::GetText() } else { '' }
+            }
+            'clipboard_set' {
+                [System.Windows.Forms.Clipboard]::SetText([string]$req.text)
+                $res.message = 'Copied to PC clipboard'
+            }
+            'pc_extra' {
+                $locked = [bool](Get-Process -Name 'LogonUI' -ErrorAction SilentlyContinue)
+                $res.pcLocked = $locked
+                $gpuPct = 0
+                $gpuTemp = 0
+                $cpuTemp = 0
+                $netDown = 0.0
+                $netUp = 0.0
+                try {
+                    if (-not $script:LastGpuCheck -or ((Get-Date) - $script:LastGpuCheck).TotalSeconds -ge 4) {
+                        $script:LastGpuCheck = Get-Date
+                        # 1. Try nvidia-smi for GPU % and Temp
+                        $nvCmd = Get-Command 'nvidia-smi.exe' -ErrorAction SilentlyContinue
+                        if (-not $nvCmd -and (Test-Path "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe")) {
+                            $nvCmd = @{ Source = "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe" }
+                        }
+                        if ($nvCmd) {
+                            $nvOut = & $nvCmd.Source --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+                            if ($nvOut -match '(\d+)\s*,\s*(\d+)') {
+                                $script:LastGpuVal = [int]$matches[1]
+                                $script:LastGpuTemp = [int]$matches[2]
+                            }
+                        } else {
+                            $c = Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage' -ErrorAction SilentlyContinue
+                            if ($c -and $c.CounterSamples) {
+                                $sum = ($c.CounterSamples | Measure-Object -Property CookedValue -Sum).Sum
+                                $script:LastGpuVal = [Math]::Min(100, [Math]::Round($sum))
+                            }
+                        }
+                        # 2. Try LibreHardwareMonitor / OpenHardwareMonitor WMI for CPU & GPU Temp
+                        foreach ($ns in @('root\LibreHardwareMonitor', 'root\OpenHardwareMonitor')) {
+                            $sensors = Get-CimInstance -Namespace $ns -ClassName Sensor -ErrorAction SilentlyContinue | Where-Object { $_.SensorType -eq 'Temperature' }
+                            if ($sensors) {
+                                $cpuS = $sensors | Where-Object { $_.Name -match 'CPU Package|Core|Tctl|Tdie' } | Select-Object -First 1
+                                if ($cpuS -and $cpuS.Value) { $script:LastCpuTemp = [Math]::Round([double]$cpuS.Value) }
+                                $gpuS = $sensors | Where-Object { $_.Name -match 'GPU Core|GPU' } | Select-Object -First 1
+                                if ($gpuS -and $gpuS.Value -and -not $script:LastGpuTemp) { $script:LastGpuTemp = [Math]::Round([double]$gpuS.Value) }
+                                break
+                            }
+                        }
+                        # 3. Try HWiNFO shared/gadget registry if active
+                        if (-not $script:LastCpuTemp -and (Test-Path 'HKCU:\Software\HWiNFO64\VSB')) {
+                            $hwProps = Get-ItemProperty -Path 'HKCU:\Software\HWiNFO64\VSB' -ErrorAction SilentlyContinue
+                            if ($hwProps) {
+                                foreach ($p in $hwProps.PSObject.Properties) {
+                                    if ($p.Name -like 'Label*' -and ([string]$p.Value -match 'CPU|Tctl|Package')) {
+                                        $idx = $p.Name -replace 'Label',''
+                                        $val = $hwProps."ValueRaw$idx"
+                                        if ($val) { $script:LastCpuTemp = [Math]::Round([double]($val -replace '[^0-9\.]','')); break }
+                                    }
+                                }
+                            }
+                        }
+                        # 4. Fallback ACPI Thermal Zone for CPU temp
+                        if (-not $script:LastCpuTemp) {
+                            $tz = Get-CimInstance -Namespace 'root\WMI' -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | Select-Object -First 1
+                            if ($tz -and $tz.CurrentTemperature) {
+                                $script:LastCpuTemp = [Math]::Round(($tz.CurrentTemperature / 10.0) - 273.15)
+                            }
+                        }
+                        # 5. Network throughput Mbps
+                        $nic = Get-CimInstance -ClassName Win32_PerfFormattedData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue |
+                            Sort-Object -Property BytesTotalPersec -Descending | Select-Object -First 1
+                        if ($nic) {
+                            $script:LastNetDown = [Math]::Round(($nic.BytesReceivedPersec * 8) / 1000000.0, 1)
+                            $script:LastNetUp = [Math]::Round(($nic.BytesSentPersec * 8) / 1000000.0, 1)
+                        }
+                    }
+                    $gpuPct = [int]$script:LastGpuVal
+                    $gpuTemp = [int]$script:LastGpuTemp
+                    $cpuTemp = [int]$script:LastCpuTemp
+                    $netDown = [double]$script:LastNetDown
+                    $netUp = [double]$script:LastNetUp
+                } catch {}
+                $res.gpuPercent = $gpuPct
+                $res.gpuTemp = $gpuTemp
+                $res.cpuTemp = $cpuTemp
+                $res.netDownMbps = $netDown
+                $res.netUpMbps = $netUp
+            }
+            'proc_running' {
+                $pname = ([string]$req.name) -replace '\.exe$',''
+                $res.running = [bool](Get-Process -Name $pname -ErrorAction SilentlyContinue | Select-Object -First 1)
             }
             'notify' {
                 $ni = New-Object System.Windows.Forms.NotifyIcon
@@ -805,6 +1173,15 @@ class OSBridge {
     return this._sendWorker({ op: 'volume_set', volume: clamped });
   }
 
+  async deltaVolume(delta) {
+    const d = Number(delta) || 0;
+    if (!this.isWindows) {
+      this._simState.volume = Math.max(0, Math.min(100, (this._simState.volume || 65) + d));
+      return { ok: true, simulated: true, volume: this._simState.volume, muted: this._simState.muted };
+    }
+    return this._sendWorker({ op: 'volume_delta', delta: d });
+  }
+
   async toggleMute() {
     if (!this.isWindows) {
       this._simState.muted = !this._simState.muted;
@@ -875,9 +1252,109 @@ class OSBridge {
 
   async getMediaInfo() {
     if (!this.isWindows) {
-      return { ok: true, simulated: true, title: 'Midnight City', artist: 'M83', app: 'Spotify' };
+      return {
+        ok: true,
+        simulated: true,
+        title: 'Midnight City',
+        artist: 'M83',
+        album: 'Hurry Up, Were Dreaming',
+        app: 'Spotify',
+        playing: true,
+        thumbnail: '',
+      };
     }
-    return this._sendWorker({ op: 'media_info' }, 1800);
+    return this._sendWorker({ op: 'media_info' }, 2000);
+  }
+
+  async getMicMute() {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, micMuted: Boolean(this._simState.micMuted) };
+    }
+    return this._sendWorker({ op: 'mic_get' }, 1500);
+  }
+
+  async toggleMicMute() {
+    if (!this.isWindows) {
+      this._simState.micMuted = !this._simState.micMuted;
+      return {
+        ok: true,
+        simulated: true,
+        micMuted: this._simState.micMuted,
+        message: this._simState.micMuted ? 'Simulated Microphone Muted' : 'Simulated Microphone Live',
+      };
+    }
+    return this._sendWorker({ op: 'mic_toggle' });
+  }
+
+  async listAudioDevices() {
+    if (!this.isWindows) {
+      return {
+        ok: true,
+        simulated: true,
+        defaultId: 'sim-hp',
+        devices: [
+          { id: 'sim-hp', name: 'Headphones (Realtek Audio)', isDefault: this._simState.audioDev !== 'Speakers' },
+          { id: 'sim-spk', name: 'Speakers (Desktop)', isDefault: this._simState.audioDev === 'Speakers' },
+        ],
+      };
+    }
+    return this._sendWorker({ op: 'audio_devices' }, 3000);
+  }
+
+  async setAudioDevice(deviceName = '') {
+    if (!this.isWindows) {
+      this._simState.audioDev = deviceName || (this._simState.audioDev === 'Speakers' ? 'Headphones' : 'Speakers');
+      return { ok: true, simulated: true, deviceName: this._simState.audioDev, message: `Simulated Audio Output: ${this._simState.audioDev}` };
+    }
+    return this._sendWorker({ op: 'audio_set', deviceName: String(deviceName || '') }, 3000);
+  }
+
+  async mouseControl({ action = 'move', dx = 0, dy = 0, button = 'left', delta = 0, key = '' } = {}) {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, action };
+    }
+    return this._sendWorker({ op: 'mouse', action, dx: Number(dx) || 0, dy: Number(dy) || 0, button, delta: Number(delta) || 0, key }, 1500);
+  }
+
+  async getClipboard() {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, text: this._simState.clipboard || 'Sample PC Clipboard Text' };
+    }
+    return this._sendWorker({ op: 'clipboard_get' }, 2000);
+  }
+
+  async setClipboard(text = '') {
+    if (!this.isWindows) {
+      this._simState.clipboard = String(text || '');
+      return { ok: true, simulated: true, message: 'Simulated copy to PC clipboard' };
+    }
+    return this._sendWorker({ op: 'clipboard_set', text: String(text || '') }, 2000);
+  }
+
+  async getPcExtra() {
+    if (!this.isWindows) {
+      return {
+        ok: true,
+        simulated: true,
+        pcLocked: false,
+        gpuPercent: 22,
+        cpuTemp: 54,
+        gpuTemp: 49,
+        netDownMbps: 14.2,
+        netUpMbps: 3.8,
+      };
+    }
+    return this._sendWorker({ op: 'pc_extra' }, 2000);
+  }
+
+  async isProcessRunning(name) {
+    if (!name) return false;
+    if (!this.isWindows) {
+      const n = String(name).toLowerCase();
+      return n.includes('spotify') || n.includes('obs');
+    }
+    const res = await this._sendWorker({ op: 'proc_running', name: String(name) }, 1500);
+    return Boolean(res && res.running);
   }
 
   async listInstalledApps() {

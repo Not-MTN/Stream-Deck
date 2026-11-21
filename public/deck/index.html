@@ -9,7 +9,7 @@
   <title>Stream Deck</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/deck/deck.css">
+  <link rel="stylesheet" href="/deck/deck.css?v=113">
 </head>
 <body class="theme-oled low-power">
   <div id="app" class="app-shell">
@@ -22,23 +22,39 @@
       </div>
 
       <div id="volume-wrap" class="volume-wrap">
+        <button id="btn-quick-mic" class="icon-btn" type="button" title="Toggle PC Mic Mute">Mic</button>
         <button id="btn-quick-mute" class="icon-btn" type="button" title="Mute PC">Mute</button>
         <input id="quick-vol" class="vol-slider" type="range" min="0" max="100" value="65" aria-label="PC Volume">
         <span id="quick-vol-val" class="vol-val">65%</span>
       </div>
 
       <div class="top-right">
-        <button id="btn-switch-pc" class="icon-btn" type="button" style="display:none;" title="Switch PC">PCs</button>
-        <button id="btn-dim" class="icon-btn" type="button" title="OLED Dimmer">Dim</button>
-        <button id="btn-fs" class="icon-btn" type="button" title="Fullscreen">Full</button>
-        <a id="link-editor" class="icon-btn" href="/editor" title="Open PC Editor">Edit</a>
+        <button id="btn-remote" class="icon-btn" type="button" title="Mouse, Keyboard &amp; Clipboard">Pad</button>
+        <button id="btn-dim" class="icon-btn" type="button" title="Desk Clock &amp; OLED Dimmer">Clock</button>
+        <button id="btn-tools-menu" class="icon-btn" type="button" aria-haspopup="true" aria-expanded="false" title="More Tools">Tools ▾</button>
       </div>
     </header>
+
+    <!-- Tools Dropdown Drawer (top-level inside app so never clipped by top-bar) -->
+    <div id="tools-menu" class="tools-menu">
+      <button id="btn-tools-audio" class="tools-item" type="button">Switch PC Audio Output</button>
+      <button id="btn-swipe-lock" class="tools-item" type="button">Swipe: Unlocked</button>
+      <button id="btn-chat" class="tools-item" type="button">Live Stream Chat</button>
+      <button id="btn-fs" class="tools-item" type="button">Fullscreen Mode</button>
+      <button id="btn-switch-pc" class="tools-item" type="button" style="display:none;">Switch / Pair PC</button>
+      <a id="link-editor" class="tools-item" href="/editor">Open PC Studio Editor ↗</a>
+    </div>
 
     <!-- Page Tabs Strip -->
     <nav id="page-tabs" class="page-tabs" aria-label="Deck Pages"></nav>
 
-    <!-- Main Full-Height Flex Grid -->
+    <!-- Folder Breadcrumb Bar (visible when inside a folder) -->
+    <div id="folder-bar" class="folder-bar" style="display:none;">
+      <button id="btn-folder-back" class="icon-btn" type="button">&larr; Back</button>
+      <span id="folder-title" class="folder-title">Folder</span>
+    </div>
+
+    <!-- Main Full-Height Grid -->
     <main id="deck-grid" class="deck-grid" aria-live="polite"></main>
 
     <!-- Toast Feedback -->
@@ -56,13 +72,106 @@
     </div>
   </div>
 
-  <!-- OLED Screensaver / Dimmer Overlay -->
-  <div id="dim-overlay" class="dim-overlay" style="display:none;">
-    <div id="dim-clock" class="dim-clock">00:00</div>
-    <div class="dim-hint">Tap anywhere to wake</div>
+  <!-- Audio Output Picker Overlay -->
+  <div id="audio-overlay" class="overlay" style="display:none;">
+    <div class="pin-box" style="width:340px;text-align:left;">
+      <div class="pin-title" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>PC Audio Output</span>
+        <button id="audio-close" class="icon-btn" type="button">Close</button>
+      </div>
+      <div id="audio-list" class="audio-list">Loading...</div>
+    </div>
   </div>
 
-  <script src="/shared/icons.js"></script>
-  <script src="/deck/deck.js"></script>
+  <!-- Remote Trackpad / Keyboard / Clipboard Overlay -->
+  <div id="remote-overlay" class="overlay" style="display:none;">
+    <div class="remote-box">
+      <div class="remote-head">
+        <strong>PC Trackpad &amp; Clipboard</strong>
+        <button id="remote-close" class="icon-btn" type="button">Close</button>
+      </div>
+      <div id="trackpad-area" class="trackpad-area">
+        <span>Drag to move mouse · Tap to Left Click</span>
+      </div>
+      <div class="remote-btns">
+        <button id="pad-lclick" class="icon-btn" type="button">Left Click</button>
+        <button id="pad-rclick" class="icon-btn" type="button">Right Click</button>
+        <button id="pad-scroll-up" class="icon-btn" type="button">Scroll Up</button>
+        <button id="pad-scroll-dn" class="icon-btn" type="button">Scroll Down</button>
+      </div>
+      <div class="remote-row">
+        <input id="air-key-input" class="remote-input" type="text" placeholder="Type text to PC...">
+        <button id="air-key-send" class="pin-btn" style="width:auto;padding:8px 14px;" type="button">Type</button>
+        <button id="air-key-enter" class="icon-btn" type="button">Enter</button>
+        <button id="air-key-bksp" class="icon-btn" type="button">Bksp</button>
+      </div>
+      <div class="remote-row">
+        <button id="clip-pull" class="icon-btn" type="button">Get PC Clipboard</button>
+        <button id="clip-push" class="icon-btn" type="button">Send to PC Clipboard</button>
+      </div>
+      <textarea id="clip-box" class="remote-clip" rows="2" placeholder="Clipboard text appears here..."></textarea>
+    </div>
+  </div>
+
+  <!-- Voice-to-PC Dictation Overlay -->
+  <div id="dictate-overlay" class="overlay" style="display:none;">
+    <div class="remote-box">
+      <div class="remote-head">
+        <strong>Voice-to-PC Dictation</strong>
+        <button id="dictate-close" class="icon-btn" type="button">Close</button>
+      </div>
+      <div id="dictate-status" style="font-size:12px;color:#94a3b8;margin-bottom:8px;">Speak using the Mic button or your keyboard voice mic, then tap Send to PC.</div>
+      <textarea id="dictate-text" class="remote-clip" rows="3" placeholder="Dictated text appears here..."></textarea>
+      <div class="remote-row" style="margin-top:8px;">
+        <button id="dictate-mic" class="icon-btn" type="button">Start Mic</button>
+        <button id="dictate-send" class="pin-btn" style="width:auto;flex:1;padding:9px 14px;margin-left:6px;" type="button">Type Into PC</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stream Chat & Alerts Overlay -->
+  <div id="chat-overlay" class="overlay" style="display:none;">
+    <div class="remote-box">
+      <div class="remote-head">
+        <strong>Live Stream Chat (Twitch IRC)</strong>
+        <button id="chat-close" class="icon-btn" type="button">Close</button>
+      </div>
+      <div class="remote-row">
+        <input id="chat-channel" class="remote-input" type="text" placeholder="Twitch channel name (e.g. shroud)">
+        <button id="chat-connect" class="pin-btn" style="width:auto;padding:8px 14px;" type="button">Join</button>
+      </div>
+      <div id="chat-feed" class="chat-feed">Enter a Twitch channel name and tap Join to watch live chat.</div>
+      <div class="remote-btns" style="margin-top:8px;margin-bottom:0;">
+        <button id="chat-marker" class="icon-btn" type="button">OBS Marker</button>
+        <button id="chat-replay" class="icon-btn" type="button">Save Replay</button>
+        <button id="chat-clear" class="icon-btn" type="button">Clear Feed</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OLED Screensaver / Always-On Desk Clock + Media Frame -->
+  <div id="dim-overlay" class="dim-overlay" style="display:none;">
+    <div id="dim-box" class="dim-box">
+      <div id="dim-clock" class="dim-clock">00:00</div>
+      <div id="dim-date" class="dim-date"></div>
+      <div id="dim-stats" class="dim-stats">CPU --% · RAM --%</div>
+      <div id="dim-media" class="dim-media" style="display:none;">
+        <img id="dim-art" class="dim-art" src="" alt="" style="display:none;">
+        <div class="dim-track-info">
+          <div id="dim-track" class="dim-track">Nothing Playing</div>
+          <div id="dim-artist" class="dim-artist">Media</div>
+        </div>
+        <div class="dim-media-btns">
+          <button id="dim-prev" class="icon-btn" type="button">Prev</button>
+          <button id="dim-play" class="icon-btn" type="button">Play/Pause</button>
+          <button id="dim-next" class="icon-btn" type="button">Next</button>
+        </div>
+      </div>
+      <div class="dim-hint">Tap background to wake</div>
+    </div>
+  </div>
+
+  <script src="/shared/icons.js?v=113"></script>
+  <script src="/deck/deck.js?v=113"></script>
 </body>
 </html>

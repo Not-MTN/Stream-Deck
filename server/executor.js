@@ -58,12 +58,13 @@ function sleep(ms) {
 }
 
 class ActionExecutor {
-  constructor({ store, bridge, obs, onLog, onStateChange }) {
+  constructor({ store, bridge, obs, onLog, onStateChange, getLiveState }) {
     this.store = store;
     this.bridge = bridge;
     this.obs = obs;
     this.onLog = onLog || (() => {});
     this.onStateChange = onStateChange || (() => {});
+    this.getLiveState = getLiveState || (() => ({}));
     this.logs = [];
   }
 
@@ -149,6 +150,23 @@ class ActionExecutor {
         return { ...res, processName: appName };
       }
 
+      case 'mic_mute': {
+        const res = await this.bridge.toggleMicMute();
+        if (typeof res.micMuted === 'boolean') {
+          this.onStateChange({ micMuted: res.micMuted });
+        }
+        return res;
+      }
+
+      case 'audio_output':
+        return this.bridge.setAudioDevice(config.deviceName || '');
+
+      case 'clipboard':
+        if (config.action === 'set') {
+          return this.bridge.setClipboard(config.text || '');
+        }
+        return this.bridge.getClipboard();
+
       case 'type_text':
         return this.bridge.typeText(config.text || '', config.mode || 'clipboard');
 
@@ -184,8 +202,9 @@ class ActionExecutor {
       case 'sound': {
         const target = config.target || 'tablet';
         const clientSound = config.url || config.tone || 'chime';
+        const loop = Boolean(config.loop);
         if (target === 'tablet') {
-          return { ok: true, clientSound, message: 'Playing sound on tablet' };
+          return { ok: true, clientSound, clientLoop: loop, buttonId: button ? button.id : '', message: 'Playing sound on tablet' };
         }
         let pcPath = config.path || '';
         if (!pcPath && config.url && String(config.url).startsWith('/sounds/')) {
@@ -193,9 +212,83 @@ class ActionExecutor {
         }
         const pcRes = await this.bridge.playSound(pcPath);
         if (target === 'both') {
-          return { ...pcRes, clientSound };
+          return { ...pcRes, clientSound, clientLoop: loop, buttonId: button ? button.id : '' };
         }
         return pcRes;
+      }
+
+      case 'sound_stop':
+        return { ok: true, clientSoundStop: true, message: 'Stopped all soundboard audio' };
+
+      case 'obs_mixer': {
+        const act = config.action === 'mute' ? 'toggle_mute' : 'set_input_volume';
+        return this.obs.execute(act, { inputName: config.inputName || 'Mic/Aux', value: config.value });
+      }
+
+      case 'dial':
+      case 'dial_step': {
+        const dir = config.dir || 'press';
+        const mode = config.mode || 'pc_volume';
+        const step = Math.max(1, Math.min(25, parseInt(config.step, 10) || 4));
+        if (mode === 'pc_volume') {
+          if (dir === 'press') {
+            const r = await this.bridge.toggleMute();
+            if (typeof r.volume === 'number') this.onStateChange({ volume: r.volume, muted: Boolean(r.muted) });
+            return r;
+          }
+          const delta = dir === 'cw' ? step : -step;
+          const r = await this.bridge.deltaVolume(delta);
+          if (typeof r.volume === 'number') this.onStateChange({ volume: r.volume, muted: Boolean(r.muted) });
+          return r;
+        }
+        if (mode === 'app_volume') {
+          const appName = config.processName || config.app || 'Spotify';
+          if (dir === 'press') return this.bridge.adjustAppVolume({ app: appName, mode: 'mute', value: 0 });
+          return this.bridge.adjustAppVolume({ app: appName, mode: 'delta', value: dir === 'cw' ? step : -step });
+        }
+        if (mode === 'scroll') {
+          if (dir === 'press') return this.bridge.mouseControl({ action: 'click', button: 'left' });
+          return this.bridge.mouseControl({ action: 'scroll', delta: dir === 'cw' ? -120 : 120 });
+        }
+        if (mode === 'obs_input') {
+          if (dir === 'press') return this.obs.execute('toggle_mute', { inputName: config.inputName || 'Mic/Aux' });
+          return this.obs.execute('set_input_volume', { inputName: config.inputName || 'Mic/Aux', value: config.value });
+        }
+        if (mode === 'hotkey') {
+          const keys = dir === 'cw' ? config.cwKeys : dir === 'ccw' ? config.ccwKeys : config.pressKeys;
+          if (!keys) return { ok: true, message: 'Dial step' };
+          return this.bridge.sendHotkey(keys);
+        }
+        return { ok: true, message: `Dial (${dir})` };
+      }
+
+      case 'conditional': {
+        const cond = config.condition || 'obs_streaming';
+        const obsSt = this.obs ? this.obs.getState() : {};
+        const live = this.getLiveState() || {};
+        let matched = false;
+        if (cond === 'obs_streaming') matched = Boolean(obsSt.streaming);
+        else if (cond === 'obs_recording') matched = Boolean(obsSt.recording);
+        else if (cond === 'pc_muted') matched = Boolean(live.muted);
+        else if (cond === 'mic_muted') matched = Boolean(live.micMuted);
+        else if (cond === 'app_running') matched = await this.bridge.isProcessRunning(config.processName || '');
+        else if (cond === 'time_range') {
+          const now = new Date();
+          const curM = now.getHours() * 60 + now.getMinutes();
+          const toMin = (s) => {
+            const p = String(s || '00:00').split(':');
+            return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
+          };
+          const a = toMin(config.fromTime || '09:00');
+          const b = toMin(config.toTime || '17:00');
+          matched = a <= b ? (curM >= a && curM <= b) : (curM >= a || curM <= b);
+        }
+        const branch = matched ? config.thenAction : config.elseAction;
+        if (!branch || !branch.type) {
+          return { ok: true, conditionMatched: matched, message: `Condition (${cond}): ${matched ? 'TRUE' : 'FALSE'} (no action)` };
+        }
+        const subRes = await this.executeAction(branch.type, branch.config || {}, button);
+        return { ...subRes, conditionMatched: matched, branch: matched ? 'then' : 'else' };
       }
 
       case 'toggle': {
@@ -239,6 +332,10 @@ class ActionExecutor {
       case 'nav_page':
       case 'timer':
       case 'widget':
+      case 'folder':
+      case 'remote_pad':
+      case 'dictate':
+      case 'stream_chat':
         return { ok: true, clientOnly: true, message: `Handled on tablet (${type})` };
 
       default:

@@ -19,6 +19,8 @@ html, body {
 }
 
 .topbar {
+  position: relative;
+  z-index: 90;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -644,6 +646,143 @@ textarea.input {
   margin-top: 16px;
   display: flex;
   justify-content: flex-end;
+}
+
+.wifi-pill {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.wifi-pill.is-warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fcd34d;
+}
+
+.pair-quick-box {
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  color: #e2e8f0;
+  margin-bottom: 10px;
+}
+
+.btn-emerald {
+  background: linear-gradient(135deg, #059669, #10b981);
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+.btn-emerald:hover {
+  background: linear-gradient(135deg, #047857, #059669);
+}
+
+.more-wrap {
+  position: relative;
+}
+
+.more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 215px;
+  background: #131a29;
+  border: 1px solid #2b3852;
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.more-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: #e2e8f0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.more-item:hover {
+  background: #1f2a40;
+}
+
+.more-item.is-danger {
+  color: #fca5a5;
+}
+
+.more-item.is-danger:hover {
+  background: #7f1d1d;
+  color: #fff;
+}
+
+.more-sep {
+  height: 1px;
+  background: #222d42;
+  margin: 4px 6px;
+}
+
+.connect-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.16), rgba(16, 185, 129, 0.1));
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+.connect-banner strong {
+  display: block;
+  font-size: 13px;
+  color: #f8fafc;
+}
+
+.preview-stage {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
+  border-radius: 12px;
+  background: #06080d;
+  border: 1px solid #1e2738;
+  margin-bottom: 10px;
+}
+
+.preview-tile {
+  width: 104px;
+  height: 92px;
+  border-radius: 16px;
+  border: 1.5px solid #3b82f6;
+  background: linear-gradient(180deg, #121824 0%, #090d14 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+}
+
+.lan-pill.is-active {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.14);
 }
 
 .muted {

@@ -164,8 +164,20 @@ class AdbBridge {
     return parseAdbDevices(res.stdout);
   }
 
+  async _pickSerial(preferUsb = true) {
+    const devices = await this.listDevices();
+    if (!devices.length) return '';
+    if (preferUsb) {
+      const usbAuth = devices.find((d) => d.authorized && d.transport === 'usb');
+      if (usbAuth) return usbAuth.serial;
+    }
+    const anyAuth = devices.find((d) => d.authorized);
+    return (anyAuth || devices[0]).serial;
+  }
+
   async setupUsbReverse(serial, port = 8420) {
-    const args = serial ? ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`] : ['reverse', `tcp:${port}`, `tcp:${port}`];
+    const targetSerial = serial || (await this._pickSerial(true));
+    const args = targetSerial ? ['-s', targetSerial, 'reverse', `tcp:${port}`, `tcp:${port}`] : ['reverse', `tcp:${port}`, `tcp:${port}`];
     const res = await this.run(args, 5000);
     return {
       ok: res.ok,
@@ -249,9 +261,11 @@ class AdbBridge {
     const steps = [];
 
     // 1. Setup USB reverse tunnel automatically if connected via USB cable
+    let usbTunnelOk = false;
     if (chosen.transport === 'usb') {
       const rev = await this.setupUsbReverse(chosen.serial, port);
-      steps.push(rev.ok ? 'USB reverse tunnel ready' : 'USB reverse skipped');
+      usbTunnelOk = Boolean(rev && rev.ok);
+      steps.push(usbTunnelOk ? 'USB reverse tunnel ready' : 'USB reverse skipped');
     }
 
     // 2. Wake up screen
@@ -284,32 +298,34 @@ class AdbBridge {
       }
     }
 
-    // 4. Determine target URL (localhost over USB reverse, or PC LAN Wi-Fi URL)
+    // 4. Determine target URL (localhost only if USB reverse succeeded; otherwise PC LAN Wi-Fi URL)
+    const fallbackWifiUrl = deckUrl || `http://127.0.0.1:${port}/`;
     const targetUrl =
-      chosen.transport === 'usb'
+      chosen.transport === 'usb' && usbTunnelOk
         ? `http://127.0.0.1:${port}/`
-        : deckUrl || `http://127.0.0.1:${port}/`;
+        : fallbackWifiUrl;
 
     // 5. Launch native Android Stream Deck app if installed; otherwise open in Chrome/browser
     const hasNativeApp = await this.isPackageInstalled(chosen.serial, packageName);
     if (hasNativeApp) {
-      const launchRes = await this.run(
-        [
-          ...prefix,
-          'shell',
-          'am',
-          'start',
-          '-n',
-          activityName,
-          '--es',
-          'deck_url',
-          targetUrl,
-          '--ez',
-          'keep_awake',
-          'true',
-        ],
-        5000
-      );
+      const launchArgs = [
+        ...prefix,
+        'shell',
+        'am',
+        'start',
+        '-n',
+        activityName,
+        '--es',
+        'deck_url',
+        targetUrl,
+        '--ez',
+        'keep_awake',
+        'true',
+      ];
+      if (deckUrl && !deckUrl.includes('127.0.0.1')) {
+        launchArgs.push('--es', 'wifi_url', deckUrl);
+      }
+      const launchRes = await this.run(launchArgs, 5000);
       steps.push(launchRes.ok ? 'Launched Stream Deck Android App' : 'App launch failed');
       return {
         ok: launchRes.ok,
@@ -347,13 +363,28 @@ class AdbBridge {
         error: 'APK file not built yet. Run build-android-apk.bat or place TabStreamDeck.apk in downloads/.',
       };
     }
-    const args = serial ? ['-s', serial, 'install', '-r', '-d', apk.path] : ['install', '-r', '-d', apk.path];
-    const res = await this.run(args, 45000);
-    const ok = res.ok && /success/i.test(res.stdout + ' ' + res.stderr);
+    const targetSerial = serial || (await this._pickSerial(true));
+    const prefix = targetSerial ? ['-s', targetSerial] : [];
+    let res = await this.run([...prefix, 'install', '-r', '-d', apk.path], 45000);
+    let combined = [res.stdout, res.stderr, res.error].filter(Boolean).join(' ').trim();
+    let ok = res.ok && /success/i.test(combined);
+
+    if (!ok && /INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE/i.test(combined)) {
+      await this.run([...prefix, 'uninstall', 'com.streamdeck.tab'], 15000);
+      res = await this.run([...prefix, 'install', '-r', apk.path], 45000);
+      combined = [res.stdout, res.stderr, res.error].filter(Boolean).join(' ').trim();
+      ok = res.ok && /success/i.test(combined);
+    }
+
+    if (!ok && /INSTALL_FAILED_USER_RESTRICTED|Verify apps/i.test(combined)) {
+      combined += ' — Tip: Turn OFF "Verify apps over USB" in Developer options and turn ON "Unknown sources" on your tablet.';
+    }
+
     return {
       ok,
       apk: apk.filename,
-      message: ok ? `Installed ${apk.filename} (${apk.sizeKB} KB) on tablet!` : res.stderr || res.stdout || res.error,
+      serial: targetSerial || undefined,
+      message: ok ? `Installed ${apk.filename} (${apk.sizeKB} KB) on tablet!` : combined || 'Install failed',
     };
   }
 }

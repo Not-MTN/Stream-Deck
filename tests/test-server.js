@@ -276,7 +276,135 @@ async function runTests() {
 
     const stMedia = await requestJson(baseUrl, 'GET', '/api/state');
     assert.ok(stMedia.body && typeof stMedia.body.mediaInfo === 'object', 'State should expose mediaInfo');
-    console.log('  [PASS] Windows app picker, custom icons, soundboard upload/play, app_volume, mediaInfo, and smart links');
+    assert.ok(typeof stMedia.body.micMuted === 'boolean', 'State should expose micMuted');
+    assert.ok(typeof stMedia.body.stats.diskPercent === 'number', 'Stats should include diskPercent');
+
+    // New fixes & features: Wi-Fi diagnose, Audio devices, Mic mute, Clipboard, Nested Folders, Multi-size tiles
+    const diagRes = await requestJson(baseUrl, 'GET', '/api/network/diagnose');
+    assert.strictEqual(diagRes.status, 200);
+    assert.strictEqual(diagRes.body.ok, true);
+    assert.ok(Array.isArray(diagRes.body.tips));
+
+    const audioDevs = await requestJson(baseUrl, 'GET', '/api/windows/audio-devices');
+    assert.strictEqual(audioDevs.status, 200);
+    assert.ok(Array.isArray(audioDevs.body.devices) && audioDevs.body.devices.length > 0);
+
+    const trigMic = await requestJson(baseUrl, 'POST', '/api/trigger', { type: 'mic_mute', config: {}, fromEditor: true });
+    assert.strictEqual(trigMic.body.ok, true);
+    assert.strictEqual(typeof trigMic.body.micMuted, 'boolean');
+
+    const trigAudioOut = await requestJson(baseUrl, 'POST', '/api/trigger', { type: 'audio_output', config: { deviceName: 'Speakers' }, fromEditor: true });
+    assert.strictEqual(trigAudioOut.body.ok, true);
+
+    const clipSet = await requestJson(baseUrl, 'POST', '/api/clipboard', { text: 'DeckClip123' });
+    assert.strictEqual(clipSet.body.ok, true);
+    const clipGet = await requestJson(baseUrl, 'GET', '/api/clipboard');
+    assert.strictEqual(clipGet.body.text, 'DeckClip123');
+
+    const fDeck = (await requestJson(baseUrl, 'GET', '/api/deck?editor=1')).body;
+    fDeck.settings.autoDimOnLock = true;
+    fDeck.pages[0].buttons.push({
+      id: 'btn-test-folder',
+      slot: 10,
+      colSpan: 2,
+      rowSpan: 1,
+      label: 'Test Folder',
+      icon: 'folder',
+      color: '#f59e0b',
+      type: 'folder',
+      config: {
+        cols: 4,
+        rows: 3,
+        buttons: [
+          { id: 'btn-in-folder-1', slot: 0, label: 'Inside', icon: 'zap', color: '#10b981', type: 'notify', config: { title: 'Folder', text: 'Nested OK' } },
+        ],
+      },
+    });
+    const fSaved = await requestJson(baseUrl, 'PUT', '/api/deck', fDeck);
+    assert.strictEqual(fSaved.body.deck.settings.autoDimOnLock, true);
+    const savedFolder = fSaved.body.deck.pages[0].buttons.find((b) => b.id === 'btn-test-folder');
+    assert.strictEqual(savedFolder.colSpan, 2);
+    const trigNested = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-in-folder-1' });
+    assert.strictEqual(trigNested.body.ok, true);
+
+    // Rotary dial, sound_stop, obs inputs, single-page export/import, schedules, swipeLocked, sim_racing template
+    const trigDial = await requestJson(baseUrl, 'POST', '/api/trigger', { type: 'dial_step', config: { mode: 'pc_volume', dir: 'cw', step: 5 }, fromEditor: true });
+    assert.strictEqual(trigDial.body.ok, true);
+    const trigStopSnd = await requestJson(baseUrl, 'POST', '/api/trigger', { type: 'sound_stop', config: {}, fromEditor: true });
+    assert.strictEqual(trigStopSnd.body.clientSoundStop, true);
+    const obsInputsRes = await requestJson(baseUrl, 'GET', '/api/obs/inputs');
+    assert.strictEqual(obsInputsRes.status, 200);
+    assert.ok(Array.isArray(obsInputsRes.body.inputs));
+
+    const addSim = await requestJson(baseUrl, 'POST', '/api/templates/sim_racing', {});
+    assert.strictEqual(addSim.status, 200);
+    const pagePkg = await requestJson(baseUrl, 'GET', `/api/pages/${addSim.body.page.id}/export`);
+    assert.strictEqual(pagePkg.status, 200);
+    assert.strictEqual(pagePkg.body.format, 'tab-stream-deck-page-v1');
+    const pageImp = await requestJson(baseUrl, 'POST', '/api/pages/import', pagePkg.body);
+    assert.strictEqual(pageImp.status, 200);
+    assert.strictEqual(pageImp.body.ok, true);
+
+    const sDeck = (await requestJson(baseUrl, 'GET', '/api/deck?editor=1')).body;
+    sDeck.settings.swipeLocked = true;
+    sDeck.schedules = [{ id: 'sch-1', name: 'Night Dim', enabled: true, time: '23:30', days: [0, 1, 2, 3, 4, 5, 6], action: 'dim', targetId: '' }];
+    const sSaved = await requestJson(baseUrl, 'PUT', '/api/deck', sDeck);
+    assert.strictEqual(sSaved.body.deck.settings.swipeLocked, true);
+    assert.strictEqual(sSaved.body.deck.schedules.length, 1);
+
+    console.log('  [PASS] Windows app picker, custom icons, soundboard, dials, OBS inputs, folders, page export/import, schedules, and Wi-Fi diag');
+
+    // Health + Network QR + Fix Firewall checks
+    const health2 = await requestJson(baseUrl, 'GET', '/api/health');
+    assert.strictEqual(typeof health2.body.hostname, 'string');
+    const net2 = await requestJson(baseUrl, 'GET', '/api/network');
+    assert.strictEqual(typeof net2.body.hostname, 'string');
+    if (Array.isArray(net2.body.lanAddresses) && net2.body.lanAddresses.length > 0) {
+      assert.strictEqual(net2.body.lanAddresses[0].qrSvg.includes('<svg'), true);
+      assert.strictEqual(net2.body.lanAddresses[0].downloadQrSvg.includes('<svg'), true);
+    }
+    const fwFix = await requestJson(baseUrl, 'POST', '/api/network/fix-firewall', {});
+    assert.strictEqual(fwFix.status, 200);
+    assert.strictEqual(typeof fwFix.body.ok, 'boolean');
+
+    // Community Packs, Device Profiles, Conditional Action, Extended Icons & Telemetry
+    const packsRes = await requestJson(baseUrl, 'GET', '/api/packs');
+    assert.strictEqual(Array.isArray(packsRes.body.packs) && packsRes.body.packs.length >= 4, true);
+    const packInstall = await requestJson(baseUrl, 'POST', '/api/packs/install', { packId: 'pack-streamer-pro' });
+    assert.strictEqual(packInstall.body.ok, true);
+    assert.strictEqual(packInstall.body.page.name, 'Streamer Pro');
+
+    const devProf = await requestJson(baseUrl, 'POST', '/api/devices/profile', {
+      deviceKey: 'dev-test-phone',
+      name: 'Android Phone',
+      defaultPageId: packInstall.body.page.id,
+      layoutMode: 'phone',
+    });
+    assert.strictEqual(devProf.body.ok, true);
+    assert.strictEqual(devProf.body.deck.deviceProfiles['dev-test-phone'].layoutMode, 'phone');
+
+    const condRes = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      action: {
+        type: 'conditional',
+        config: {
+          condition: 'app_running',
+          processName: 'spotify',
+          thenAction: { type: 'notify', config: { title: 'Test', text: 'Spotify Running' } },
+          elseAction: { type: 'notify', config: { title: 'Test', text: 'Spotify Closed' } },
+        },
+      },
+    });
+    assert.strictEqual(condRes.body.ok, true);
+    assert.strictEqual(condRes.body.conditionMatched, true);
+    assert.strictEqual(condRes.body.branch, 'then');
+
+    require('../public/shared/icons');
+    assert.strictEqual(typeof global.DeckIcons.getCategories, 'function');
+    assert.strictEqual(global.DeckIcons.getNames().includes('gauge'), true);
+    const pcExtra = await app.bridge.getPcExtra();
+    assert.strictEqual(typeof pcExtra.cpuTemp, 'number');
+    assert.strictEqual(typeof pcExtra.gpuTemp, 'number');
+    console.log('  [PASS] Packs, device profiles, conditional If/Else, icon categories, and sensor telemetry');
 
     // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
     if (app.discovery && app.discovery.active) {

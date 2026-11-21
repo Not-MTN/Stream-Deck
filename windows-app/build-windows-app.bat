@@ -1,5 +1,5 @@
 @echo off
-title Build & Launch Stream Deck Windows App
+title Build and Launch Stream Deck Windows App
 cd /d "%~dp0.."
 
 set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"

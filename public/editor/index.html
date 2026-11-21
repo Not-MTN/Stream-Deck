@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Stream Deck — PC Visual Editor</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/editor/editor.css">
+  <link rel="stylesheet" href="/editor/editor.css?v=113">
 </head>
 <body>
   <div class="editor-shell">
@@ -20,13 +20,24 @@
       </div>
 
       <div class="topbar-actions">
-        <button class="btn btn-primary" id="btn-tablet-remote" type="button">Launch on Tablet (USB/Wi-Fi)</button>
-        <button class="btn" id="btn-pair" type="button">QR Pair</button>
-        <button class="btn" id="btn-settings" type="button">Deck & OBS Settings</button>
-        <a class="btn" href="/" target="_blank">Open Tablet View ↗</a>
-        <button class="btn" id="btn-export" type="button">Export</button>
-        <label class="btn" for="import-file">Import<input id="import-file" type="file" accept=".json" hidden></label>
-        <button class="btn btn-danger-ghost" id="btn-reset" type="button">Reset</button>
+        <button class="btn wifi-pill" id="btn-wifi-status" type="button" title="Wi-Fi Quick-Connect &amp; Firewall">Checking Wi-Fi...</button>
+        <button class="btn btn-primary" id="btn-pair" type="button">Connect Tablet (QR)</button>
+        <button class="btn btn-emerald" id="btn-open-builder" type="button">+ Add Button</button>
+        <button class="btn" id="btn-packs" type="button">Packs</button>
+        <button class="btn" id="btn-settings" type="button">Settings</button>
+        <div class="more-wrap">
+          <button class="btn" id="btn-more-menu" type="button">More ▾</button>
+          <div id="more-menu" class="more-menu" style="display:none;">
+            <button class="more-item" id="btn-tablet-remote" type="button">USB / Wi-Fi ADB Manager</button>
+            <button class="more-item" id="btn-schedules" type="button">Scheduled Routines</button>
+            <a class="more-item" href="/" target="_blank">Open Web Deck Preview ↗</a>
+            <div class="more-sep"></div>
+            <button class="more-item" id="btn-export" type="button">Export Full Backup (.json)</button>
+            <label class="more-item" for="import-file">Import Backup (.json)<input id="import-file" type="file" accept=".json" hidden></label>
+            <div class="more-sep"></div>
+            <button class="more-item is-danger" id="btn-reset" type="button">Reset Deck to Defaults</button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -65,6 +76,8 @@
             <input id="page-autoswitch-input" class="input" style="width:155px;" type="text" placeholder="Auto-switch app (e.g. Code)" title="Automatically switch to this page when the active Windows window title contains this text">
             <button class="btn-mini" id="btn-page-up" type="button" title="Move Page Up">▲</button>
             <button class="btn-mini" id="btn-page-down" type="button" title="Move Page Down">▼</button>
+            <button class="btn-mini" id="btn-export-page" type="button" title="Export just this page (.deckpage.json)">Export Page</button>
+            <label class="btn-mini" for="import-page-file" title="Import a .deckpage.json file">Import Page<input id="import-page-file" type="file" accept=".json,.deckpage.json" hidden></label>
             <button class="btn-mini btn-danger-ghost" id="btn-del-page" type="button">Delete Page</button>
           </div>
           <div class="row-gap">
@@ -84,7 +97,20 @@
           </div>
         </div>
 
-        <div class="canvas-hint">Tip: Click any tile to edit · Drag tiles to swap · Drop MP3/WAV audio, PNG/JPG icons, or website URLs onto any slot</div>
+        <div id="connect-banner" class="connect-banner">
+          <div>
+            <strong>Ready to pair your phone or tablet?</strong>
+            <span class="muted">Scan a QR code over Wi-Fi or plug in via USB cable — takes 10 seconds.</span>
+          </div>
+          <div class="row-gap">
+            <button class="btn-mini btn-primary" id="banner-pair" type="button">Wi-Fi QR Code</button>
+            <button class="btn-mini" id="banner-usb" type="button">USB Cable Setup</button>
+            <a class="btn-mini" href="/" target="_blank">Preview Deck ↗</a>
+            <button class="btn-mini" id="banner-dismiss" type="button" title="Hide">✕</button>
+          </div>
+        </div>
+
+        <div class="canvas-hint">Tip: Click any tile to edit · Drag tiles to swap · Drop MP3/WAV audio, PNG/JPG icons, or website URLs onto any slot · Copy/Paste with Ctrl+C / Ctrl+V</div>
         <div id="editor-grid" class="editor-grid"></div>
 
         <!-- Live Execution Log -->
@@ -101,6 +127,7 @@
       <aside class="inspector" id="inspector">
         <div id="inspector-empty" class="inspector-empty">
           <p>Select a button on the grid to customize its icon, color, and PC action — or click an empty <strong>+</strong> slot to create one.</p>
+          <button class="btn btn-primary" id="btn-empty-builder" type="button" style="margin-top:10px;width:100%;">+ Open Custom Button Builder &amp; Instructions</button>
         </div>
         <div id="inspector-form" class="inspector-form" style="display:none;">
           <div class="panel-header">
@@ -110,6 +137,10 @@
               <button class="btn-mini" id="btn-dup-btn" type="button">Clone</button>
               <button class="btn-mini btn-danger-ghost" id="btn-del-btn" type="button">Delete</button>
             </div>
+          </div>
+
+          <div class="preview-stage">
+            <div id="btn-live-preview" class="preview-tile"></div>
           </div>
 
           <div class="field">
@@ -153,16 +184,45 @@
                 <option value="sp_next">Spotify: Next Song</option>
                 <option value="sp_like">Spotify: Like Song</option>
                 <option value="wid_now_playing">Widget: Live Now Playing</option>
+                <option value="appvol_spotify_slider">Slider: Spotify Live Volume</option>
                 <option value="appvol_spotify_up">App Vol: Spotify +10%</option>
                 <option value="appvol_spotify_down">App Vol: Spotify -10%</option>
                 <option value="appvol_discord_mute">App Vol: Mute Discord</option>
+                <option value="mic_mute">Mic: Toggle Mute + Live Status</option>
+                <option value="audio_out_picker">Audio: Output Switcher (Headphones/Speakers)</option>
+              </optgroup>
+              <optgroup label="Smart Tools &amp; Widgets">
+                <option value="wid_telemetry">Widget: Live HWiNFO / GPU / Net Sensors</option>
+                <option value="wid_pc_vitals">Widget: PC Vitals (CPU/GPU/RAM/Disk)</option>
+                <option value="cond_obs_live">Smart If/Else: Go Live or End Stream</option>
+                <option value="wid_live_fetch">Widget: Live Counter / API Fetch</option>
+                <option value="dial_pc_vol">Rotary Dial: PC Master Volume</option>
+                <option value="dial_scroll">Rotary Dial: Mouse Scroll / Timeline Scrub</option>
+                <option value="obs_mixer_mic">OBS Mixer: Mic/Aux Fader</option>
+                <option value="dictate_pc">Voice-to-PC Dictation</option>
+                <option value="stream_chat">Live Twitch Stream Chat</option>
+                <option value="sound_stop">Soundboard: Stop All Sounds</option>
+                <option value="remote_pad">Remote Trackpad &amp; Clipboard</option>
+                <option value="folder_new">Nested Folder (Sub-Grid)</option>
+                <option value="smart_home_http">Smart Home Webhook (Home Assistant / WLED)</option>
               </optgroup>
             </select>
           </div>
 
-          <div class="field">
-            <label class="field-label" for="inp-label">Label</label>
-            <input id="inp-label" class="input" type="text" maxlength="28">
+          <div class="field row-gap" style="align-items:flex-end;">
+            <div style="flex:1;">
+              <label class="field-label" for="inp-label">Label</label>
+              <input id="inp-label" class="input" type="text" maxlength="28">
+            </div>
+            <div style="width:110px;">
+              <label class="field-label" for="inp-size">Tile Size</label>
+              <select id="inp-size" class="input">
+                <option value="1x1">1×1 Normal</option>
+                <option value="2x1">2×1 Wide</option>
+                <option value="1x2">1×2 Tall</option>
+                <option value="2x2">2×2 Large</option>
+              </select>
+            </div>
           </div>
 
           <div class="field">
@@ -174,11 +234,21 @@
           </div>
 
           <div class="field">
-            <label class="field-label">Icon</label>
-            <input id="icon-search" class="input" type="text" placeholder="Search icons (e.g. mic, play, lock)..." style="margin-bottom:5px;">
+            <label class="field-label">Icon Pack Browser</label>
+            <div class="row-gap" style="margin-bottom:5px;">
+              <select id="icon-cat" class="input" style="flex:1;">
+                <option value="all">All Categories</option>
+                <option value="Streaming & OBS">Streaming &amp; OBS</option>
+                <option value="Gaming & Sim">Gaming &amp; Sim</option>
+                <option value="Audio & Music">Audio &amp; Music</option>
+                <option value="Dev & Coding">Dev &amp; Coding</option>
+                <option value="System & Nav">System &amp; Nav</option>
+              </select>
+              <input id="icon-search" class="input" type="text" placeholder="Search..." style="flex:1;">
+            </div>
             <div id="icon-picker" class="icon-picker"></div>
             <div class="row-gap" style="margin-top:6px;">
-              <label class="btn-mini" for="inp-image-file">Upload Custom Image<input id="inp-image-file" type="file" accept="image/*" hidden></label>
+              <label class="btn-mini" for="inp-image-file">Upload &amp; Crop Image / GIF<input id="inp-image-file" type="file" accept="image/*" hidden></label>
               <button class="btn-mini" id="btn-clear-image" type="button">Use SVG Icon</button>
             </div>
           </div>
@@ -187,24 +257,35 @@
             <label class="field-label" for="inp-type">Primary Action (Tap)</label>
             <select id="inp-type" class="input">
               <option value="hotkey">Keyboard Shortcut (Hotkey)</option>
-              <option value="media">Media & Audio Key</option>
-              <option value="app_volume">Per-App Volume (Spotify / Discord / Chrome)</option>
+              <option value="media">Media &amp; Audio Key</option>
+              <option value="app_volume">Per-App Volume / Live Slider (Spotify / Discord)</option>
+              <option value="mic_mute">Windows Mic Mute Toggle (Live Status)</option>
+              <option value="audio_output">Switch PC Audio Output (Speakers / Headphones)</option>
               <option value="spotify">Spotify Control</option>
               <option value="volume_set">Set Exact PC Volume %</option>
               <option value="launch">Launch App / File / URI</option>
               <option value="open_url">Open Website URL</option>
               <option value="type_text">Type Text Snippet / Macro</option>
-              <option value="system">Windows System & Power</option>
+              <option value="clipboard">PC Clipboard Sync / Preset Paste</option>
+              <option value="remote_pad">Remote Mouse Trackpad &amp; Air Keyboard</option>
+              <option value="folder">Nested Folder (Sub-Grid)</option>
+              <option value="system">Windows System &amp; Power</option>
               <option value="notify">Windows Toast Notification</option>
               <option value="shell">PowerShell / CMD Script</option>
               <option value="http">HTTP Request / Smart Home Webhook</option>
               <option value="obs">OBS Studio Control (WebSocket v5)</option>
+              <option value="conditional">Conditional Smart Action (If / Else)</option>
               <option value="toggle">Two-State Toggle Button</option>
               <option value="multi">Multi-Action Macro Sequence</option>
               <option value="sound">Soundboard / Alert Chime</option>
-              <option value="nav_page">Switch Deck Page / Folder</option>
+              <option value="sound_stop">Stop All Soundboard Sounds</option>
+              <option value="dial">Virtual Rotary Dial / Knob</option>
+              <option value="obs_mixer">OBS Audio Mixer Fader</option>
+              <option value="dictate">Voice-to-PC Dictation</option>
+              <option value="stream_chat">Live Stream Chat (Twitch IRC)</option>
+              <option value="nav_page">Switch Deck Page</option>
               <option value="timer">Timer / Pomodoro / Stopwatch</option>
-              <option value="widget">Live System Widget (CPU / Clock / Now Playing)</option>
+              <option value="widget">Live System Widget (CPU / GPU / Clock / Media / Counter)</option>
             </select>
           </div>
 
@@ -245,11 +326,15 @@
           </div>
         </div>
         <div class="pair-info">
-          <p>Make sure your Samsung Tab S2 and Windows PC are on the <strong>same Wi-Fi network</strong>, then scan the QR code or open this URL in Chrome / Samsung Internet:</p>
+          <div id="pair-quick-code" class="pair-quick-box">Loading Quick-Connect IP...</div>
+          <p>Make sure your phone/tablet and PC are on the <strong>same Wi-Fi</strong>, scan the QR code, or click an adapter below to switch QR:</p>
           <div id="lan-urls" class="lan-urls"></div>
-          <div class="row-gap" style="margin-bottom:8px;">
-            <a class="btn-mini" href="/download" target="_blank">Open Tablet Download Portal (/download) ↗</a>
+          <div class="row-gap" style="margin-bottom:8px;flex-wrap:wrap;">
+            <a class="btn-mini" href="/download" target="_blank">Open Download Portal ↗</a>
+            <button class="btn-mini btn-primary" id="btn-net-diag" type="button">Wi-Fi Diagnostic</button>
+            <button class="btn-mini" id="btn-fix-firewall" type="button" style="background:#059669;border-color:#10b981;color:#fff;">1-Click Fix Firewall</button>
           </div>
+          <div id="net-diag-box" class="pair-tips" style="display:none;margin-bottom:8px;"></div>
           <div class="pair-tips">
             <strong>Tab S2 Pro Tips:</strong>
             <ul>
@@ -286,9 +371,17 @@
           <label class="check-row"><input id="set-haptic" type="checkbox"> Haptic Vibration on Tap</label>
           <label class="check-row"><input id="set-sound" type="checkbox"> Subtle Click Tone on Tap</label>
           <label class="check-row"><input id="set-autoswitch" type="checkbox"> Auto-Switch Deck Page on Active Windows App</label>
+          <label class="check-row"><input id="set-autodim" type="checkbox"> Auto-Dim Tablet OLED When Windows PC Locks</label>
+          <label class="check-row"><input id="set-swipelock" type="checkbox"> Lock Page Swipe on Tablet (Sim / Gaming Mode)</label>
 
           <label class="field-label" for="set-screensaver">Auto OLED Dimmer (minutes, 0 = off)</label>
           <input id="set-screensaver" class="input" type="number" min="0" max="120" value="0">
+
+          <label class="field-label" for="set-screensaver-mode">Screensaver Display Mode</label>
+          <select id="set-screensaver-mode" class="input">
+            <option value="clock_media">Always-On Desk Clock + Media Frame</option>
+            <option value="pure_black">Pure Black OLED Ultra-Dim</option>
+          </select>
 
           <label class="field-label" for="set-pin">Wi-Fi Security PIN (leave blank to keep unchanged)</label>
           <div class="row-gap">
@@ -370,9 +463,139 @@
     </div>
   </div>
 
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Button Builder & Step-by-Step Guide Modal -->
+  <div id="modal-builder" class="modal-backdrop" style="display:none;">
+    <div class="modal" style="max-width:860px;width:95%;">
+      <div class="modal-header">
+        <h3>Custom Button Builder &amp; Step-by-Step Instructions</h3>
+        <button class="btn-mini" data-close-modal="modal-builder" type="button">✕</button>
+      </div>
+      <div class="settings-grid">
+        <div class="settings-section">
+          <h4>1. What Do You Want This Button To Do?</h4>
+          <label class="field-label" for="bld-kind">Button Category</label>
+          <select id="bld-kind" class="input">
+            <option value="launch">Open Any Windows App, Game, or Folder</option>
+            <option value="open_url">Open Any Website / Web App</option>
+            <option value="hotkey">Run a Keyboard Shortcut / Game Macro</option>
+            <option value="dial">Virtual Rotary Dial / Knob (Volume, Scroll, Brush, Timeline)</option>
+            <option value="sound">Play Soundboard Effect (MP3/WAV or Built-in)</option>
+            <option value="dictate">Voice-to-PC Dictation (Speak on Phone -&gt; Type on PC)</option>
+            <option value="obs_mixer">OBS Studio Audio Mixer Fader</option>
+            <option value="stream_chat">Live Twitch Stream Chat Viewer</option>
+            <option value="folder">Nested Folder (Group Many Buttons in 1 Tile)</option>
+            <option value="http">Smart Home / Webhook (Home Assistant, WLED, API)</option>
+            <option value="widget">Live Counter / System Vitals Widget</option>
+          </select>
+
+          <label class="field-label" style="margin-top:10px;" for="bld-label">2. Button Name (Shown on Tablet/Phone)</label>
+          <input id="bld-label" class="input" type="text" placeholder="e.g. My App, Copy, Lights">
+
+          <div id="bld-dynamic-fields" style="margin-top:8px;"></div>
+
+          <div class="row-gap" style="margin-top:10px;">
+            <div style="flex:1;">
+              <label class="field-label" for="bld-size">Tile Size</label>
+              <select id="bld-size" class="input">
+                <option value="1x1">1×1 Normal</option>
+                <option value="2x1">2×1 Wide</option>
+                <option value="1x2">1×2 Tall</option>
+                <option value="2x2">2×2 Large</option>
+              </select>
+            </div>
+            <div style="width:90px;">
+              <label class="field-label" for="bld-color">Color</label>
+              <input id="bld-color" type="color" class="input" value="#3b82f6" style="height:36px;padding:2px;">
+            </div>
+          </div>
+
+          <div class="row-gap" style="margin-top:12px;">
+            <button class="btn" id="bld-test" type="button">Test on PC Now</button>
+            <button class="btn btn-primary" id="bld-add" type="button" style="flex:1;">Add Button to Current Page</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>Step-by-Step Instructions</h4>
+          <div id="bld-guide" class="pair-tips" style="font-size:12.5px;line-height:1.5;"></div>
+          <div class="pair-tips" style="margin-top:10px;font-size:12px;">
+            <strong>Quick Pro Tips:</strong>
+            <ul>
+              <li><strong>Drag &amp; Drop:</strong> You can also drag any <code>.mp3</code>/<code>.wav</code> sound, <code>.png</code>/<code>.gif</code> image, or website link from your browser directly onto any grid slot!</li>
+              <li><strong>Dual Actions:</strong> After adding a button, select it in the right sidebar to attach a <em>Long-Press (Hold 0.65s)</em> secondary action.</li>
+              <li><strong>Custom Animated Icons:</strong> Upload any <code>.gif</code> in the right sidebar — animations stay live on your tablet/phone.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scheduled Routines Modal -->
+  <div id="modal-schedules" class="modal-backdrop" style="display:none;">
+    <div class="modal" style="max-width:720px;width:94%;">
+      <div class="modal-header">
+        <h3>Scheduled Routines (Auto-Run by Time)</h3>
+        <button class="btn-mini" data-close-modal="modal-schedules" type="button">✕</button>
+      </div>
+      <div class="settings-section">
+        <div class="row-gap" style="flex-wrap:wrap;margin-bottom:10px;">
+          <input id="sch-name" class="input" type="text" placeholder="Routine name (e.g. Night OLED Dim)" style="flex:1;min-width:160px;">
+          <input id="sch-time" class="input" type="time" value="23:00" style="width:120px;">
+          <select id="sch-action" class="input" style="width:170px;">
+            <option value="dim">Dim Tablet OLED</option>
+            <option value="lock">Lock Windows PC</option>
+            <option value="page">Switch Tablet Page</option>
+            <option value="button">Trigger a Deck Button</option>
+          </select>
+          <select id="sch-target" class="input" style="width:160px;display:none;"></select>
+          <button id="sch-add" class="btn btn-primary" type="button">+ Add Routine</button>
+        </div>
+        <div id="sch-list" style="max-height:260px;overflow-y:auto;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Community & Pro Packs Modal -->
+  <div id="modal-packs" class="modal-backdrop" style="display:none;">
+    <div class="modal" style="max-width:740px;width:94%;">
+      <div class="modal-header">
+        <h3>Page Pack Library (1-Click Import)</h3>
+        <button class="btn-mini" data-close-modal="modal-packs" type="button">✕</button>
+      </div>
+      <div id="packs-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;max-height:420px;overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- Square Image Cropper Modal -->
+  <div id="modal-cropper" class="modal-backdrop" style="display:none;">
+    <div class="modal" style="max-width:440px;width:94%;">
+      <div class="modal-header">
+        <h3>Crop Custom Icon</h3>
+        <button class="btn-mini" data-close-modal="modal-cropper" type="button">✕</button>
+      </div>
+      <div style="text-align:center;">
+        <canvas id="crop-canvas" width="240" height="240" style="border-radius:18px;border:2px solid #3b82f6;background:#020408;cursor:grab;touch-action:none;"></canvas>
+        <div class="muted" style="margin-top:6px;">Drag image to center · Use zoom slider below</div>
+        <div class="row-gap" style="margin-top:10px;align-items:center;">
+          <span class="muted">Zoom</span>
+          <input id="crop-zoom" type="range" min="1" max="3" step="0.05" value="1" style="flex:1;">
+        </div>
+        <div class="row-gap" style="margin-top:14px;justify-content:flex-end;">
+          <button id="crop-keep-gif" class="btn" type="button" style="display:none;">Keep Animated GIF</button>
+          <button id="crop-save" class="btn btn-primary" type="button">Crop &amp; Save Icon</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="ed-toast" class="ed-toast" style="display:none;"></div>
 
-  <script src="/shared/icons.js"></script>
-  <script src="/editor/editor.js"></script>
+  <script src="/shared/icons.js?v=113"></script>
+  <script src="/editor/editor.js?v=113"></script>
 </body>
 </html>

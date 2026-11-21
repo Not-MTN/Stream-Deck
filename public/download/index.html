@@ -59,8 +59,9 @@
 <body>
   <div class="wrap">
     <div class="card">
-      <h1>Stream Deck for Samsung Tab S2</h1>
-      <p>Downloaded directly from your PC over local Wi-Fi (HTTP) so old Android 5.0–7.0 browsers never hit expired SSL certificate errors.</p>
+      <div id="pc-badge" style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:#052e16;color:#4ade80;border:1px solid #166534;margin-bottom:10px;">Connecting to PC...</div>
+      <h1>Stream Deck Mobile Portal</h1>
+      <p>Downloaded directly from your PC over local Wi-Fi (HTTP) so Android 5.0–15 devices connect instantly with zero SSL issues.</p>
       <a class="btn btn-blue" href="/">Open Instant Web Stream Deck (No Install Needed)</a>
       <p class="muted" style="margin-top:8px;">In Chrome, tap <strong>⋮ → Add to Home screen</strong> for full-screen mode with zero install.</p>
     </div>
@@ -82,6 +83,19 @@
   <script>
     (function () {
       'use strict';
+      var badge = document.getElementById('pc-badge');
+      var hx = new XMLHttpRequest();
+      hx.open('GET', '/api/health', true);
+      hx.onreadystatechange = function () {
+        if (hx.readyState !== 4) return;
+        if (hx.status === 200) {
+          var h = {};
+          try { h = JSON.parse(hx.responseText || '{}'); } catch (e) {}
+          badge.textContent = 'PC Ready: ' + (h.hostname || window.location.hostname) + ' (v' + (h.version || '1.1') + ')';
+        }
+      };
+      hx.send(null);
+
       var box = document.getElementById('apk-status-box');
       var xhr = new XMLHttpRequest();
       xhr.open('GET', '/api/apk/status', true);

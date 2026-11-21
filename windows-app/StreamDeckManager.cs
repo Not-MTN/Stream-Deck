@@ -88,22 +88,36 @@ namespace StreamDeckManager
 
             btnOpenEditor = new Button
             {
-                Text = "Open Visual Deck Studio",
+                Text = "Open Deck Studio",
                 Location = new Point(18, 72),
-                Size = new Size(250, 36),
+                Size = new Size(185, 36),
                 BackColor = Color.FromArgb(37, 99, 235),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
             };
             btnOpenEditor.FlatAppearance.BorderSize = 0;
-            btnOpenEditor.Click += (s, e) => OpenEditorWindow();
+            btnOpenEditor.Click += (s, e) => OpenEditorWindow("");
             Controls.Add(btnOpenEditor);
+
+            var btnShowQr = new Button
+            {
+                Text = "Phone / Tablet QR",
+                Location = new Point(211, 72),
+                Size = new Size(125, 36),
+                BackColor = Color.FromArgb(5, 150, 105),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat
+            };
+            btnShowQr.FlatAppearance.BorderSize = 0;
+            btnShowQr.Click += (s, e) => OpenEditorWindow("?pair=1");
+            Controls.Add(btnShowQr);
 
             var btnRestart = new Button
             {
-                Text = "Restart Server",
-                Location = new Point(280, 72),
-                Size = new Size(120, 36),
+                Text = "Restart",
+                Location = new Point(344, 72),
+                Size = new Size(90, 36),
                 BackColor = Color.FromArgb(30, 41, 59),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
@@ -113,9 +127,9 @@ namespace StreamDeckManager
 
             var btnTray = new Button
             {
-                Text = "Hide to Tray",
-                Location = new Point(410, 72),
-                Size = new Size(118, 36),
+                Text = "Tray",
+                Location = new Point(442, 72),
+                Size = new Size(86, 36),
                 BackColor = Color.FromArgb(30, 41, 59),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
@@ -171,7 +185,13 @@ namespace StreamDeckManager
             };
             btnEnableWifi.Click += async (s, e) =>
             {
-                await PostAdb("/api/adb/wifi-enable", "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\"}");
+                string resJson = await PostAdb("/api/adb/wifi-enable", "{\"serial\":\"" + EscapeJson(SelectedSerial()) + "\"}");
+                string target = ExtractJsonField(resJson, "target");
+                if (!string.IsNullOrEmpty(target))
+                {
+                    int cIdx = target.IndexOf(':');
+                    txtWifiIp.Text = cIdx > 0 ? target.Substring(0, cIdx) : target;
+                }
                 await RefreshDevicesAsync();
             };
             Controls.Add(btnEnableWifi);
@@ -384,7 +404,8 @@ namespace StreamDeckManager
         {
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Manager", null, (s, e) => { Show(); WindowState = FormWindowState.Normal; Activate(); });
-            menu.Items.Add("Open Visual Studio", null, (s, e) => OpenEditorWindow());
+            menu.Items.Add("Open Visual Studio", null, (s, e) => OpenEditorWindow(""));
+            menu.Items.Add("Show Phone / Tablet QR", null, (s, e) => OpenEditorWindow("?pair=1"));
             menu.Items.Add("Wake & Launch on Tablet", null, async (s, e) => await LaunchTabletAsync());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => { StopNodeServer(); trayIcon.Visible = false; Application.Exit(); });
@@ -500,9 +521,9 @@ namespace StreamDeckManager
             catch { }
         }
 
-        private void OpenEditorWindow()
+        private void OpenEditorWindow(string query)
         {
-            string url = "http://localhost:" + Port + "/editor";
+            string url = "http://localhost:" + Port + "/editor" + (query ?? "");
             try
             {
                 Process.Start(new ProcessStartInfo("msedge", "--app=" + url) { UseShellExecute = true });
@@ -530,34 +551,45 @@ namespace StreamDeckManager
                     try
                     {
                         string netJson = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/network");
-                        int uIdx = netJson.IndexOf("\"primaryUrl\":\"", StringComparison.Ordinal);
-                        if (uIdx != -1)
+                        var urls = new System.Collections.Generic.List<string>();
+                        int upos = 0;
+                        while ((upos = netJson.IndexOf("\"url\":\"http://", upos, StringComparison.Ordinal)) != -1)
                         {
-                            uIdx += 14;
-                            int uEnd = netJson.IndexOf("\"", uIdx, StringComparison.Ordinal);
-                            if (uEnd > uIdx)
+                            upos += 7;
+                            int uEnd = netJson.IndexOf("\"", upos, StringComparison.Ordinal);
+                            if (uEnd > upos)
                             {
-                                string lanUrl = netJson.Substring(uIdx, uEnd - uIdx);
-                                lblStatus.Text = "Ready! Tablet Wi-Fi URL: " + lanUrl;
+                                string u = netJson.Substring(upos, uEnd - upos);
+                                if (!urls.Contains(u)) urls.Add(u);
                             }
+                        }
+                        if (urls.Count > 0)
+                        {
+                            lblStatus.Text = "Wi-Fi URLs: " + string.Join("  |  ", urls.ToArray());
                         }
                     }
                     catch { }
 
+                    string prevSerial = SelectedSerial();
                     string json = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/adb/status");
                     cmbDevices.Items.Clear();
                     int pos = 0;
+                    int restoreIdx = 0;
                     while ((pos = json.IndexOf("\"serial\":\"", pos, StringComparison.Ordinal)) != -1)
                     {
                         pos += 10;
                         int end = json.IndexOf("\"", pos, StringComparison.Ordinal);
                         if (end == -1) break;
                         string serial = json.Substring(pos, end - pos);
+                        if (!string.IsNullOrEmpty(prevSerial) && serial == prevSerial)
+                        {
+                            restoreIdx = cmbDevices.Items.Count;
+                        }
                         cmbDevices.Items.Add(serial + " | Android Tablet");
                     }
                     if (cmbDevices.Items.Count > 0)
                     {
-                        cmbDevices.SelectedIndex = 0;
+                        cmbDevices.SelectedIndex = restoreIdx;
                         AppendLog("Tablet detected! (" + cmbDevices.Items.Count + " device(s))");
                     }
                     else
@@ -593,7 +625,7 @@ namespace StreamDeckManager
             return end > idx ? json.Substring(idx, end - idx).Replace("\\\"", "\"") : "";
         }
 
-        private async Task PostAdb(string path, string jsonBody)
+        private async Task<string> PostAdb(string path, string jsonBody)
         {
             try
             {
@@ -603,11 +635,13 @@ namespace StreamDeckManager
                     wc.Encoding = Encoding.UTF8;
                     string res = await wc.UploadStringTaskAsync("http://127.0.0.1:" + Port + path, "POST", jsonBody);
                     AppendLog(path + " -> " + res);
+                    return res;
                 }
             }
             catch (Exception ex)
             {
                 AppendLog("ERROR " + path + ": " + ex.Message);
+                return "";
             }
         }
 
