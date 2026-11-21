@@ -47,7 +47,9 @@ function getLanAddresses(port) {
           priority = 100;
         } else if (lower.includes('ethernet') || lower.includes('eth') || lower.includes('en')) {
           priority = 80;
-        } else if (
+        }
+        if (
+          addr.address.startsWith('169.254.') ||
           lower.includes('vethernet') ||
           lower.includes('virtual') ||
           lower.includes('docker') ||

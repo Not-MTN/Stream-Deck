@@ -1649,6 +1649,11 @@
 
     renderAll();
     connectWS();
+    try {
+      if (new URLSearchParams(window.location.search).get('pair') === '1') {
+        $('btn-pair').click();
+      }
+    } catch {}
   }
 
   document.addEventListener('keydown', (e) => {

@@ -261,9 +261,11 @@ class AdbBridge {
     const steps = [];
 
     // 1. Setup USB reverse tunnel automatically if connected via USB cable
+    let usbTunnelOk = false;
     if (chosen.transport === 'usb') {
       const rev = await this.setupUsbReverse(chosen.serial, port);
-      steps.push(rev.ok ? 'USB reverse tunnel ready' : 'USB reverse skipped');
+      usbTunnelOk = Boolean(rev && rev.ok);
+      steps.push(usbTunnelOk ? 'USB reverse tunnel ready' : 'USB reverse skipped');
     }
 
     // 2. Wake up screen
@@ -296,32 +298,34 @@ class AdbBridge {
       }
     }
 
-    // 4. Determine target URL (localhost over USB reverse, or PC LAN Wi-Fi URL)
+    // 4. Determine target URL (localhost only if USB reverse succeeded; otherwise PC LAN Wi-Fi URL)
+    const fallbackWifiUrl = deckUrl || `http://127.0.0.1:${port}/`;
     const targetUrl =
-      chosen.transport === 'usb'
+      chosen.transport === 'usb' && usbTunnelOk
         ? `http://127.0.0.1:${port}/`
-        : deckUrl || `http://127.0.0.1:${port}/`;
+        : fallbackWifiUrl;
 
     // 5. Launch native Android Stream Deck app if installed; otherwise open in Chrome/browser
     const hasNativeApp = await this.isPackageInstalled(chosen.serial, packageName);
     if (hasNativeApp) {
-      const launchRes = await this.run(
-        [
-          ...prefix,
-          'shell',
-          'am',
-          'start',
-          '-n',
-          activityName,
-          '--es',
-          'deck_url',
-          targetUrl,
-          '--ez',
-          'keep_awake',
-          'true',
-        ],
-        5000
-      );
+      const launchArgs = [
+        ...prefix,
+        'shell',
+        'am',
+        'start',
+        '-n',
+        activityName,
+        '--es',
+        'deck_url',
+        targetUrl,
+        '--ez',
+        'keep_awake',
+        'true',
+      ];
+      if (deckUrl && !deckUrl.includes('127.0.0.1')) {
+        launchArgs.push('--es', 'wifi_url', deckUrl);
+      }
+      const launchRes = await this.run(launchArgs, 5000);
       steps.push(launchRes.ok ? 'Launched Stream Deck Android App' : 'App launch failed');
       return {
         ok: launchRes.ok,

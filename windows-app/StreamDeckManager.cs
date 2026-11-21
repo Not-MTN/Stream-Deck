@@ -88,22 +88,36 @@ namespace StreamDeckManager
 
             btnOpenEditor = new Button
             {
-                Text = "Open Visual Deck Studio",
+                Text = "Open Deck Studio",
                 Location = new Point(18, 72),
-                Size = new Size(250, 36),
+                Size = new Size(185, 36),
                 BackColor = Color.FromArgb(37, 99, 235),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
             };
             btnOpenEditor.FlatAppearance.BorderSize = 0;
-            btnOpenEditor.Click += (s, e) => OpenEditorWindow();
+            btnOpenEditor.Click += (s, e) => OpenEditorWindow("");
             Controls.Add(btnOpenEditor);
+
+            var btnShowQr = new Button
+            {
+                Text = "Phone / Tablet QR",
+                Location = new Point(211, 72),
+                Size = new Size(125, 36),
+                BackColor = Color.FromArgb(5, 150, 105),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat
+            };
+            btnShowQr.FlatAppearance.BorderSize = 0;
+            btnShowQr.Click += (s, e) => OpenEditorWindow("?pair=1");
+            Controls.Add(btnShowQr);
 
             var btnRestart = new Button
             {
-                Text = "Restart Server",
-                Location = new Point(280, 72),
-                Size = new Size(120, 36),
+                Text = "Restart",
+                Location = new Point(344, 72),
+                Size = new Size(90, 36),
                 BackColor = Color.FromArgb(30, 41, 59),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
@@ -113,9 +127,9 @@ namespace StreamDeckManager
 
             var btnTray = new Button
             {
-                Text = "Hide to Tray",
-                Location = new Point(410, 72),
-                Size = new Size(118, 36),
+                Text = "Tray",
+                Location = new Point(442, 72),
+                Size = new Size(86, 36),
                 BackColor = Color.FromArgb(30, 41, 59),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
@@ -390,7 +404,8 @@ namespace StreamDeckManager
         {
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Manager", null, (s, e) => { Show(); WindowState = FormWindowState.Normal; Activate(); });
-            menu.Items.Add("Open Visual Studio", null, (s, e) => OpenEditorWindow());
+            menu.Items.Add("Open Visual Studio", null, (s, e) => OpenEditorWindow(""));
+            menu.Items.Add("Show Phone / Tablet QR", null, (s, e) => OpenEditorWindow("?pair=1"));
             menu.Items.Add("Wake & Launch on Tablet", null, async (s, e) => await LaunchTabletAsync());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, (s, e) => { StopNodeServer(); trayIcon.Visible = false; Application.Exit(); });
@@ -506,9 +521,9 @@ namespace StreamDeckManager
             catch { }
         }
 
-        private void OpenEditorWindow()
+        private void OpenEditorWindow(string query)
         {
-            string url = "http://localhost:" + Port + "/editor";
+            string url = "http://localhost:" + Port + "/editor" + (query ?? "");
             try
             {
                 Process.Start(new ProcessStartInfo("msedge", "--app=" + url) { UseShellExecute = true });
