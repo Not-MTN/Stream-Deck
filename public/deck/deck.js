@@ -5,6 +5,7 @@
     deck: null,
     currentPageId: null,
     stats: { cpuPercent: 0, memPercent: 0 },
+    mediaInfo: { title: '', artist: '', app: '' },
     volume: 65,
     muted: false,
     obs: { connected: false, streaming: false, recording: false, currentScene: '' },
@@ -34,6 +35,7 @@
   var elQuickVolVal = document.getElementById('quick-vol-val');
   var elBtnDim = document.getElementById('btn-dim');
   var elBtnFs = document.getElementById('btn-fs');
+  var elBtnSwitchPc = document.getElementById('btn-switch-pc');
   var elPageTabs = document.getElementById('page-tabs');
   var elGrid = document.getElementById('deck-grid');
   var elToast = document.getElementById('toast');
@@ -293,6 +295,14 @@
         var clk = getClockStrings();
         valueText = clk.timeStr;
         subText = clk.dateStr;
+      } else if (w === 'now_playing') {
+        valueText = (state.mediaInfo && state.mediaInfo.title) || 'Nothing Playing';
+        subText = (state.mediaInfo && state.mediaInfo.artist) || 'Spotify';
+      }
+    } else if (btn.type === 'spotify' && btn.config && (btn.config.action === 'play_pause' || btn.config.action === 'open')) {
+      if (state.mediaInfo && state.mediaInfo.title) {
+        subText = state.mediaInfo.title + (state.mediaInfo.artist ? ' · ' + state.mediaInfo.artist : '');
+        label = btn.label;
       }
     } else if (btn.type === 'timer') {
       var t = ensureTimerState(btn);
@@ -365,7 +375,7 @@
             (v.valueText
               ? '<div class="tile-value" data-dyn-val="' + escapeHtml(btn.id) + '">' + escapeHtml(v.valueText) + '</div>' +
                 (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')
-              : iconHtml) +
+              : iconHtml + (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')) +
             '<div class="tile-label">' + escapeHtml(v.label) + '</div>' +
             '</button>';
         } else {
@@ -390,52 +400,88 @@
       (function (el, id) {
         var holdTimer = null;
         var held = false;
+        var moved = false;
+        var startX = 0;
+        var startY = 0;
+        var active = false;
 
         function onDown(ev) {
           state.lastInteraction = Date.now();
           if (ev.type === 'touchstart') {
             state.lastTouchTime = Date.now();
-            ev.preventDefault();
+            if (ev.touches && ev.touches[0]) {
+              startX = ev.touches[0].clientX;
+              startY = ev.touches[0].clientY;
+            }
           } else if (Date.now() - state.lastTouchTime < 500) {
             return;
+          } else {
+            startX = ev.clientX || 0;
+            startY = ev.clientY || 0;
           }
           held = false;
+          moved = false;
+          active = true;
           el.className += ' is-pressed';
 
           holdTimer = setTimeout(function () {
-            held = true;
-            handleLongPress(id);
+            if (!moved && active) {
+              held = true;
+              handleLongPress(id);
+            }
           }, 650);
+        }
 
-          var btnObj = findBtnById(id);
-          var needsHoldWait = btnObj && (btnObj.type === 'timer' || (btnObj.holdAction && btnObj.holdAction.type));
-          if (!needsHoldWait) {
-            clearTimeout(holdTimer);
-            triggerButton(id, false);
+        function onMove(ev) {
+          if (!active) return;
+          var x = (ev.touches && ev.touches[0]) ? ev.touches[0].clientX : (ev.clientX || 0);
+          var y = (ev.touches && ev.touches[0]) ? ev.touches[0].clientY : (ev.clientY || 0);
+          if (Math.abs(x - startX) > 18 || Math.abs(y - startY) > 18) {
+            moved = true;
+            el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
+            if (holdTimer) {
+              clearTimeout(holdTimer);
+              holdTimer = null;
+            }
           }
         }
 
-        function onUp() {
+        function onUp(ev) {
+          if (!active) return;
+          active = false;
           el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
           if (holdTimer) {
             clearTimeout(holdTimer);
             holdTimer = null;
           }
-          var btnObj = findBtnById(id);
-          var needsHoldWait = btnObj && (btnObj.type === 'timer' || (btnObj.holdAction && btnObj.holdAction.type));
-          if (needsHoldWait && !held) {
+          if (ev.type === 'touchend') {
+            ev.preventDefault();
+          }
+          if (!held && !moved) {
             triggerButton(id, false);
           }
         }
 
         el.addEventListener('touchstart', onDown, false);
+        el.addEventListener('touchmove', onMove, false);
         el.addEventListener('touchend', onUp, false);
-        el.addEventListener('touchcancel', onUp, false);
+        el.addEventListener('touchcancel', function () {
+          active = false;
+          el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
+          if (holdTimer) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
+        }, false);
         el.addEventListener('mousedown', onDown, false);
         el.addEventListener('mouseup', onUp, false);
         el.addEventListener('mouseleave', function () {
+          active = false;
           el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
-          if (holdTimer) clearTimeout(holdTimer);
+          if (holdTimer) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
         }, false);
       })(tile, btnId);
     }
@@ -560,6 +606,15 @@
         } else if (btn.config && btn.config.widget === 'clock') {
           valEl.textContent = clk.timeStr;
           if (subEl) subEl.textContent = clk.dateStr;
+        } else if (btn.config && btn.config.widget === 'now_playing') {
+          valEl.textContent = (state.mediaInfo && state.mediaInfo.title) || 'Nothing Playing';
+          if (subEl) subEl.textContent = (state.mediaInfo && state.mediaInfo.artist) || 'Spotify';
+        }
+      } else if (btn.type === 'spotify' && btn.config && (btn.config.action === 'play_pause' || btn.config.action === 'open')) {
+        if (subEl) {
+          subEl.textContent = (state.mediaInfo && state.mediaInfo.title)
+            ? state.mediaInfo.title + (state.mediaInfo.artist ? ' · ' + state.mediaInfo.artist : '')
+            : '';
         }
       } else if (btn.type === 'timer' && valEl) {
         var t = ensureTimerState(btn);
@@ -573,6 +628,7 @@
 
   function applyStatePayload(msg) {
     if (msg.stats) state.stats = msg.stats;
+    if (msg.mediaInfo) state.mediaInfo = msg.mediaInfo;
     if (typeof msg.volume === 'number') state.volume = msg.volume;
     if (typeof msg.muted === 'boolean') state.muted = msg.muted;
     if (msg.obs) state.obs = msg.obs;
@@ -656,6 +712,13 @@
         }
       } else if (msg.type === 'stats') {
         state.stats = msg.stats;
+        if (msg.mediaInfo) {
+          var prevTitle = state.mediaInfo && state.mediaInfo.title;
+          state.mediaInfo = msg.mediaInfo;
+          if (Boolean(prevTitle) !== Boolean(msg.mediaInfo.title)) {
+            renderGrid();
+          }
+        }
         refreshDynamicWidgets();
       } else if (msg.type === 'state') {
         applyStatePayload(msg);
@@ -916,6 +979,43 @@
       }));
     }
   };
+
+  // Horizontal swipe on grid to switch pages (strict ES5)
+  var swipeStartX = 0;
+  var swipeStartY = 0;
+  elGrid.addEventListener('touchstart', function (ev) {
+    if (ev.touches && ev.touches[0]) {
+      swipeStartX = ev.touches[0].clientX;
+      swipeStartY = ev.touches[0].clientY;
+    }
+  }, false);
+  elGrid.addEventListener('touchend', function (ev) {
+    if (!ev.changedTouches || !ev.changedTouches[0] || !state.deck || !state.deck.pages) return;
+    var dx = ev.changedTouches[0].clientX - swipeStartX;
+    var dy = ev.changedTouches[0].clientY - swipeStartY;
+    if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      var pages = state.deck.pages;
+      var idx = -1;
+      for (var i = 0; i < pages.length; i++) {
+        if (pages[i].id === state.currentPageId) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx >= 0) {
+        var nextIdx = dx < 0 ? (idx + 1) % pages.length : (idx - 1 + pages.length) % pages.length;
+        switchPage(pages[nextIdx].id);
+      }
+    }
+  }, false);
+
+  // Multi-PC Switcher button (visible inside Android app)
+  if (elBtnSwitchPc && window.AndroidBridge && window.AndroidBridge.openSetupScreen) {
+    elBtnSwitchPc.style.display = 'inline-block';
+    elBtnSwitchPc.onclick = function () {
+      window.AndroidBridge.openSetupScreen();
+    };
+  }
 
   // Boot
   requestWakeLock();

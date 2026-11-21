@@ -376,9 +376,13 @@ body:not(.low-power) .deck-tile.is-pressed {
 }
 
 .tile-sub {
-  font-size: 12px;
+  font-size: 11px;
   color: #94a3b8;
   margin-bottom: 2px;
+  max-width: 94%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tile-label {

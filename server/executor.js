@@ -128,6 +128,27 @@ class ActionExecutor {
         return res;
       }
 
+      case 'app_volume': {
+        const appName = config.processName || config.app || 'Spotify';
+        let mode = config.mode || 'delta';
+        let val = config.value !== undefined ? config.value : 10;
+        if (config.action === 'up') {
+          mode = 'delta';
+          val = 10;
+        } else if (config.action === 'down') {
+          mode = 'delta';
+          val = -10;
+        } else if (config.action === 'mute') {
+          mode = 'mute';
+          val = 0;
+        } else if (config.action === 'set') {
+          mode = 'set';
+          val = config.value !== undefined ? config.value : 50;
+        }
+        const res = await this.bridge.adjustAppVolume({ app: appName, mode, value: val });
+        return { ...res, processName: appName };
+      }
+
       case 'type_text':
         return this.bridge.typeText(config.text || '', config.mode || 'clipboard');
 

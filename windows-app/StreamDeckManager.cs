@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
 [assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
@@ -22,6 +23,7 @@ namespace StreamDeckManager
         private TextBox txtPin;
         private CheckBox chkSavePin;
         private CheckBox chkAutoLaunch;
+        private CheckBox chkStartWithWin;
         private TextBox txtWifiIp;
         private TextBox txtLog;
         private Button btnLaunchTablet;
@@ -31,8 +33,10 @@ namespace StreamDeckManager
         private readonly string pinFile;
         private readonly string autoLaunchFile;
         private const int Port = 8420;
+        private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string RunValName = "StreamDeckManager";
 
-        public MainForm(string rootDir, bool forceAutoLaunch)
+        public MainForm(string rootDir, bool forceAutoLaunch, bool startMinimized)
         {
             repoRoot = rootDir;
             dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamDeckManager");
@@ -41,7 +45,7 @@ namespace StreamDeckManager
             autoLaunchFile = Path.Combine(dataDir, "autolaunch.flag");
 
             Text = "Wi-Fi & USB Stream Deck Manager v1.1.0";
-            Size = new Size(560, 550);
+            Size = new Size(560, 575);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(15, 19, 28);
             ForeColor = Color.FromArgb(241, 245, 249);
@@ -54,6 +58,12 @@ namespace StreamDeckManager
             LoadSavedSettings();
             StartNodeServer();
             InitStartupSequence(forceAutoLaunch || chkAutoLaunch.Checked);
+            if (startMinimized)
+            {
+                WindowState = FormWindowState.Minimized;
+                ShowInTaskbar = false;
+                Load += (s, e) => Hide();
+            }
         }
 
         private void BuildUI()
@@ -259,10 +269,20 @@ namespace StreamDeckManager
             };
             Controls.Add(chkAutoLaunch);
 
+            chkStartWithWin = new CheckBox
+            {
+                Text = "Start silently with Windows (System Tray)",
+                Location = new Point(18, 340),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(203, 213, 225)
+            };
+            chkStartWithWin.CheckedChanged += (s, e) => SetStartWithWindows(chkStartWithWin.Checked);
+            Controls.Add(chkStartWithWin);
+
             txtLog = new TextBox
             {
-                Location = new Point(18, 350),
-                Size = new Size(510, 148),
+                Location = new Point(18, 370),
+                Size = new Size(510, 152),
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
@@ -293,6 +313,32 @@ namespace StreamDeckManager
                     byte[] dec = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
                     txtPin.Text = Encoding.UTF8.GetString(dec);
                     chkSavePin.Checked = true;
+                }
+
+                using (var rk = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
+                {
+                    chkStartWithWin.Checked = rk != null && rk.GetValue(RunValName) != null;
+                }
+            }
+            catch { }
+        }
+
+        private void SetStartWithWindows(bool enabled)
+        {
+            try
+            {
+                using (var rk = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                {
+                    if (rk == null) return;
+                    if (enabled)
+                    {
+                        string exe = Application.ExecutablePath;
+                        rk.SetValue(RunValName, "\"" + exe + "\" \"" + repoRoot + "\" --minimized");
+                    }
+                    else
+                    {
+                        rk.DeleteValue(RunValName, false);
+                    }
                 }
             }
             catch { }
@@ -370,6 +416,7 @@ namespace StreamDeckManager
         {
             string[] fixedPaths = new[]
             {
+                Path.Combine(repoRoot, "tools", "node", "node.exe"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "nodejs", "node.exe")
@@ -521,7 +568,11 @@ namespace StreamDeckManager
                         }
                         else
                         {
-                            AppendLog("No USB tablet detected yet. Check: 1) Data USB cable, 2) Tablet notification -> File Transfer (MTP), 3) Samsung USB Driver, or open the Wi-Fi URL above in tablet Chrome.");
+                            string diag = ExtractJsonField(json, "diagnostic");
+                            if (!string.IsNullOrEmpty(diag))
+                                AppendLog("USB Diagnostic: " + diag);
+                            else
+                                AppendLog("No USB tablet detected yet. Check: 1) Data USB cable, 2) Tablet notification -> File Transfer (MTP), 3) Samsung USB Driver, or open the Wi-Fi URL above in tablet Chrome.");
                         }
                     }
                 }
@@ -530,6 +581,16 @@ namespace StreamDeckManager
             {
                 AppendLog("Waiting for server: " + ex.Message);
             }
+        }
+
+        private static string ExtractJsonField(string json, string field)
+        {
+            string key = "\"" + field + "\":\"";
+            int idx = json.IndexOf(key, StringComparison.Ordinal);
+            if (idx == -1) return "";
+            idx += key.Length;
+            int end = json.IndexOf("\"", idx, StringComparison.Ordinal);
+            return end > idx ? json.Substring(idx, end - idx).Replace("\\\"", "\"") : "";
         }
 
         private async Task PostAdb(string path, string jsonBody)
@@ -590,13 +651,15 @@ namespace StreamDeckManager
             Application.SetCompatibleTextRenderingDefault(false);
             string argDir = "";
             bool forceAuto = false;
+            bool startMin = false;
             foreach (string a in args)
             {
                 if (a == "--auto-launch") forceAuto = true;
+                else if (a == "--minimized") startMin = true;
                 else if (Directory.Exists(a)) argDir = a;
             }
             string root = FindRepoRoot(argDir);
-            Application.Run(new MainForm(root, forceAuto));
+            Application.Run(new MainForm(root, forceAuto, startMin));
         }
     }
 }

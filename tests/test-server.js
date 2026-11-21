@@ -265,7 +265,18 @@ async function runTests() {
       fromEditor: true,
     });
     assert.strictEqual(trigUrl.body.ok, true);
-    console.log('  [PASS] Windows app picker, custom icons, soundboard upload/play, and smart links');
+
+    const trigAppVol = await requestJson(baseUrl, 'POST', '/api/trigger', {
+      type: 'app_volume',
+      config: { processName: 'spotify', action: 'up' },
+      fromEditor: true,
+    });
+    assert.strictEqual(trigAppVol.body.ok, true);
+    assert.strictEqual(trigAppVol.body.processName, 'spotify');
+
+    const stMedia = await requestJson(baseUrl, 'GET', '/api/state');
+    assert.ok(stMedia.body && typeof stMedia.body.mediaInfo === 'object', 'State should expose mediaInfo');
+    console.log('  [PASS] Windows app picker, custom icons, soundboard upload/play, app_volume, mediaInfo, and smart links');
 
     // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
     if (app.discovery && app.discovery.active) {

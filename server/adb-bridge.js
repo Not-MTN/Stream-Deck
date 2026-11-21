@@ -111,6 +111,7 @@ function findApkFile() {
 
 class AdbBridge {
   constructor(runner) {
+    this.hasCustomRunner = Boolean(runner);
     this.runner = runner || defaultRunner;
     this.adbPath = findAdbExecutable();
   }
@@ -131,12 +132,30 @@ class AdbBridge {
       };
     }
     const devices = await this.listDevices();
+    let diagnostic = '';
+    if (devices.length === 0 && process.platform === 'win32' && !this.hasCustomRunner) {
+      diagnostic = await this.diagnoseUsbWindows();
+    }
     return {
       available: true,
       adbPath: this.adbPath,
       version: (res.stdout.split(/\r?\n/)[0] || '').trim(),
       devices,
+      diagnostic,
     };
+  }
+
+  async diagnoseUsbWindows() {
+    const cmd = 'Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Samsung|Android|ADB|SM-T|Galaxy|MTP" } | Select-Object -ExpandProperty Name';
+    const r = await defaultRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], 3500);
+    const out = (r.stdout || '').trim();
+    if (!out) {
+      return 'No Samsung/Android USB device seen by Windows. Try another DATA USB cable or switch USB mode on the tablet notification bar to File Transfer (MTP).';
+    }
+    if (!/ADB/i.test(out)) {
+      return `Detected (${out.split(/\r?\n/)[0]}), but missing Samsung ADB USB Driver. Install from developer.samsung.com/android-usb-driver and enable USB Debugging on the tablet.`;
+    }
+    return `USB device found (${out.split(/\r?\n/)[0]}). Tap "Allow USB debugging?" on the tablet screen.`;
   }
 
   async listDevices() {

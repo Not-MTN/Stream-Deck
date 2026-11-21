@@ -40,6 +40,7 @@ function createApp(opts = {}) {
   const validTokens = new Set();
 
   let currentVolume = { volume: 65, muted: false };
+  let currentMediaInfo = { title: '', artist: '', app: '' };
   let lastAutoSwitchedPageId = null;
 
   // Sync OBS config from loaded deck
@@ -108,18 +109,29 @@ function createApp(opts = {}) {
       stats: getSystemStats(),
       volume: currentVolume.volume,
       muted: currentVolume.muted,
+      mediaInfo: currentMediaInfo,
       obs: obs.getState(),
       toggleStates: store.toggleStates,
       ...(forEditor ? { logs: executor.logs.slice(0, 30) } : {}),
     };
   }
 
-  // Periodic lightweight stats push (only when awake clients are connected — saves tablet radio/CPU energy)
-  const statsTimer = setInterval(() => {
+  // Periodic lightweight stats + Now Playing push (only when awake clients are connected — saves tablet radio/CPU energy)
+  const statsTimer = setInterval(async () => {
     const awakeClients = Array.from(wss.clients).filter((c) => !c.dimmed);
     if (awakeClients.length === 0) return;
     const stats = getSystemStats();
-    wss.broadcast({ type: 'stats', stats }, (c) => !c.dimmed);
+    try {
+      const m = await bridge.getMediaInfo();
+      if (m && m.ok) {
+        currentMediaInfo = {
+          title: m.title || '',
+          artist: m.artist || '',
+          app: m.app || '',
+        };
+      }
+    } catch (_) {}
+    wss.broadcast({ type: 'stats', stats, mediaInfo: currentMediaInfo }, (c) => !c.dimmed);
   }, 3000);
   if (statsTimer.unref) statsTimer.unref();
 

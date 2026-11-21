@@ -191,24 +191,153 @@
         el.classList.remove('is-dragover');
       };
 
-      el.ondrop = (e) => {
+      el.ondrop = async (e) => {
         e.preventDefault();
         el.classList.remove('is-dragover');
         const fromSlot = appState.dragSourceSlot;
         appState.dragSourceSlot = null;
-        if (fromSlot === null || fromSlot === slot) return;
 
-        const srcBtn = page.buttons.find((b) => b.slot === fromSlot);
-        const dstBtn = page.buttons.find((b) => b.slot === slot);
-        if (!srcBtn) return;
+        // 1. Internal slot-to-slot reorder
+        if (fromSlot !== null) {
+          if (fromSlot === slot) return;
+          const srcBtn = page.buttons.find((b) => b.slot === fromSlot);
+          const dstBtn = page.buttons.find((b) => b.slot === slot);
+          if (!srcBtn) return;
+          srcBtn.slot = slot;
+          if (dstBtn) dstBtn.slot = fromSlot;
+          appState.selectedSlot = slot;
+          scheduleSave();
+          renderGrid();
+          renderInspector();
+          return;
+        }
 
-        srcBtn.slot = slot;
-        if (dstBtn) dstBtn.slot = fromSlot;
+        // 2. External File Drop (audio, image, or app shortcut)
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length > 0) {
+          const f = files[0];
+          const fname = f.name || '';
+          const lower = fname.toLowerCase();
+          const cleanName = fname.replace(/\.[^.]+$/, '').slice(0, 20) || 'Shortcut';
 
-        appState.selectedSlot = slot;
-        scheduleSave();
-        renderGrid();
-        renderInspector();
+          if (/\.(mp3|wav|ogg|m4a)$/.test(lower)) {
+            const reader = new FileReader();
+            reader.onload = async () => {
+              const res = await api('POST', '/api/sounds', { dataUrl: reader.result, name: fname });
+              if (res && res.ok && res.url) {
+                const newBtn = {
+                  id: `btn-${Date.now().toString(36)}-${slot}`,
+                  slot,
+                  label: cleanName,
+                  icon: 'music',
+                  color: '#8b5cf6',
+                  type: 'sound',
+                  config: { target: 'both', tone: 'chime', url: res.url },
+                };
+                page.buttons = page.buttons.filter((b) => b.slot !== slot);
+                page.buttons.push(newBtn);
+                appState.selectedSlot = slot;
+                scheduleSave();
+                renderGrid();
+                renderInspector();
+                showToast(`Added Soundboard: ${cleanName}`);
+              } else {
+                showToast((res && res.error) || 'Audio upload failed');
+              }
+            };
+            reader.readAsDataURL(f);
+            return;
+          }
+
+          if (/\.(png|jpg|jpeg|webp|gif|svg)$/.test(lower)) {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const img = new Image();
+              img.onload = async () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 96;
+                canvas.height = 96;
+                const ctx = canvas.getContext('2d');
+                const scale = Math.min(96 / img.width, 96 / img.height);
+                const w = img.width * scale;
+                const h = img.height * scale;
+                ctx.drawImage(img, (96 - w) / 2, (96 - h) / 2, w, h);
+                const res = await api('POST', '/api/icons', { dataUrl: canvas.toDataURL('image/png'), name: fname });
+                if (res && res.ok && res.url) {
+                  let targetBtn = page.buttons.find((b) => b.slot === slot);
+                  if (!targetBtn) {
+                    targetBtn = {
+                      id: `btn-${Date.now().toString(36)}-${slot}`,
+                      slot,
+                      label: cleanName,
+                      icon: 'zap',
+                      color: '#3b82f6',
+                      type: 'hotkey',
+                      config: { keys: 'Ctrl+C' },
+                    };
+                    page.buttons.push(targetBtn);
+                  }
+                  targetBtn.image = res.url;
+                  appState.selectedSlot = slot;
+                  scheduleSave();
+                  renderGrid();
+                  renderInspector();
+                  showToast('Custom icon applied!');
+                }
+              };
+              img.src = reader.result;
+            };
+            reader.readAsDataURL(f);
+            return;
+          }
+
+          if (/\.(exe|lnk|bat|cmd|url)$/.test(lower)) {
+            const newBtn = {
+              id: `btn-${Date.now().toString(36)}-${slot}`,
+              slot,
+              label: cleanName,
+              icon: 'terminal',
+              color: '#3b82f6',
+              type: 'launch',
+              config: { target: cleanName.toLowerCase(), args: '' },
+            };
+            page.buttons = page.buttons.filter((b) => b.slot !== slot);
+            page.buttons.push(newBtn);
+            appState.selectedSlot = slot;
+            scheduleSave();
+            renderGrid();
+            renderInspector();
+            showToast(`Added shortcut "${cleanName}" — verify app command or path`);
+            return;
+          }
+        }
+
+        // 3. External URL / Link Drop from browser address bar or bookmarks
+        const rawUrl = (e.dataTransfer && (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'))) || '';
+        const trimmedUrl = rawUrl.trim().split('\n')[0].trim();
+        if (/^https?:\/\/\S+/i.test(trimmedUrl)) {
+          let hostLabel = 'Website';
+          try {
+            hostLabel = new URL(trimmedUrl).hostname.replace(/^www\./, '').split('.')[0];
+            hostLabel = hostLabel.charAt(0).toUpperCase() + hostLabel.slice(1);
+          } catch {}
+          const newBtn = {
+            id: `btn-${Date.now().toString(36)}-${slot}`,
+            slot,
+            label: hostLabel.slice(0, 18),
+            icon: 'globe',
+            color: '#0ea5e9',
+            type: 'open_url',
+            config: { url: trimmedUrl },
+          };
+          page.buttons = page.buttons.filter((b) => b.slot !== slot);
+          page.buttons.push(newBtn);
+          appState.selectedSlot = slot;
+          scheduleSave();
+          renderGrid();
+          renderInspector();
+          showToast(`Added Link: ${hostLabel}`);
+        }
       };
     });
   }
@@ -327,6 +456,54 @@
       $('cfg-vol').oninput = () => {
         cfg.volume = parseInt($('cfg-vol').value, 10) || 0;
         $('cfg-vol-lbl').textContent = `${cfg.volume}%`;
+        scheduleSave();
+      };
+    } else if (btn.type === 'app_volume') {
+      const quickVolApps = [
+        { label: 'Spotify', proc: 'spotify' },
+        { label: 'Discord', proc: 'discord' },
+        { label: 'Chrome', proc: 'chrome' },
+        { label: 'OBS', proc: 'obs64' },
+        { label: 'VLC', proc: 'vlc' },
+      ];
+      const actVal = cfg.action || 'up';
+      const numVal = typeof cfg.value === 'number' ? cfg.value : 50;
+      area.innerHTML = `
+        <label class="field-label">1-Click App</label>
+        <div class="row-gap" style="flex-wrap:wrap;margin-bottom:8px;">
+          ${quickVolApps.map((a) => `<button type="button" class="btn-mini quick-av-btn" data-proc="${a.proc}">${a.label}</button>`).join('')}
+        </div>
+        <label class="field-label">App Process Name (without .exe)</label>
+        <input id="cfg-av-proc" class="input" type="text" value="${escapeHtml(cfg.processName || 'spotify')}" placeholder="spotify, discord, chrome, obs64">
+        <label class="field-label" style="margin-top:8px;">Volume Action</label>
+        <select id="cfg-av-act" class="input">
+          <option value="up">Volume +10%</option>
+          <option value="down">Volume -10%</option>
+          <option value="mute">Toggle App Mute</option>
+          <option value="set">Set Exact App Volume %</option>
+        </select>
+        <div id="cfg-av-set-wrap" style="margin-top:8px;display:${actVal === 'set' ? 'block' : 'none'};">
+          <label class="field-label">Target App Volume: <strong id="cfg-av-lbl">${numVal}%</strong></label>
+          <input id="cfg-av-val" type="range" min="0" max="100" value="${numVal}" style="width:100%;">
+        </div>
+      `;
+      area.querySelectorAll('.quick-av-btn').forEach((el) => {
+        el.onclick = () => {
+          cfg.processName = el.getAttribute('data-proc');
+          $('cfg-av-proc').value = cfg.processName;
+          scheduleSave();
+        };
+      });
+      bindInput('cfg-av-proc', 'processName');
+      $('cfg-av-act').value = actVal;
+      $('cfg-av-act').onchange = () => {
+        cfg.action = $('cfg-av-act').value;
+        $('cfg-av-set-wrap').style.display = cfg.action === 'set' ? 'block' : 'none';
+        scheduleSave();
+      };
+      $('cfg-av-val').oninput = () => {
+        cfg.value = parseInt($('cfg-av-val').value, 10) || 0;
+        $('cfg-av-lbl').textContent = `${cfg.value}%`;
         scheduleSave();
       };
     } else if (btn.type === 'spotify') {
@@ -770,8 +947,9 @@
       area.innerHTML = `
         <label class="field-label">Live Widget</label>
         <select id="cfg-wid" class="input">
-          <option value="sys_monitor">PC CPU % & RAM % Monitor</option>
-          <option value="clock">Clock & Date</option>
+          <option value="sys_monitor">PC CPU % &amp; RAM % Monitor</option>
+          <option value="clock">Clock &amp; Date</option>
+          <option value="now_playing">Live Now Playing (Spotify / Media)</option>
         </select>
       `;
       $('cfg-wid').value = cfg.widget || 'sys_monitor';
@@ -825,6 +1003,10 @@
           sp_play: { label: 'Spotify Play', icon: 'play_pause', color: '#1db954', type: 'spotify', config: { action: 'play_pause' } },
           sp_next: { label: 'Spotify Next', icon: 'skip_forward', color: '#1db954', type: 'spotify', config: { action: 'next' } },
           sp_like: { label: 'Like Song', icon: 'heart', color: '#ec4899', type: 'spotify', config: { action: 'like' } },
+          wid_now_playing: { label: 'Now Playing', icon: 'music', color: '#1db954', type: 'widget', config: { widget: 'now_playing' } },
+          appvol_spotify_up: { label: 'Spotify +10%', icon: 'vol_up', color: '#1db954', type: 'app_volume', config: { processName: 'spotify', action: 'up' } },
+          appvol_spotify_down: { label: 'Spotify -10%', icon: 'vol_down', color: '#1db954', type: 'app_volume', config: { processName: 'spotify', action: 'down' } },
+          appvol_discord_mute: { label: 'Mute Discord', icon: 'mic_off', color: '#5865f2', type: 'app_volume', config: { processName: 'discord', action: 'mute' } },
         };
         const p = PRESETS[key];
         if (!p) return;

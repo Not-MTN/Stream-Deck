@@ -52,15 +52,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Compile StreamDeckManager.exe
         shell: cmd
         run: |
           "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /out:"windows-app\StreamDeckManager.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Security.dll "windows-app\StreamDeckManager.cs"
-      - name: Package StreamDeck-Windows.zip
+      - name: Package StreamDeck-Windows.zip (with portable node.exe)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/StreamDeck | Out-Null
+          New-Item -ItemType Directory -Force -Path dist/StreamDeck/tools/node | Out-Null
           Copy-Item -Recurse server, public, config, windows-app, package.json, SETUP-AND-START.bat, start-windows.bat, open-firewall.bat, setup-adb-windows.ps1, build-android-apk.bat, download-apk.bat, README.md, REPORT.md dist/StreamDeck/
+          $nodeSrc = (Get-Command node).Source
+          Copy-Item $nodeSrc dist/StreamDeck/tools/node/node.exe
           Compress-Archive -Path dist/StreamDeck/* -DestinationPath StreamDeck-Windows.zip -Force
       - uses: actions/upload-artifact@v4
         with:

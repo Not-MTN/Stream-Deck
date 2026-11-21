@@ -84,7 +84,7 @@
           </div>
         </div>
 
-        <div class="canvas-hint">Tip: Click any tile to edit · Drag tiles to rearrange or swap · Changes sync instantly to your Tab S2</div>
+        <div class="canvas-hint">Tip: Click any tile to edit · Drag tiles to swap · Drop MP3/WAV audio, PNG/JPG icons, or website URLs onto any slot</div>
         <div id="editor-grid" class="editor-grid"></div>
 
         <!-- Live Execution Log -->
@@ -148,10 +148,14 @@
                 <option value="sfx_buzz">SFX: Buzzer</option>
                 <option value="sfx_custom">Upload Custom MP3 / WAV Sound Effect</option>
               </optgroup>
-              <optgroup label="Spotify Controls">
+              <optgroup label="Spotify &amp; App Audio">
                 <option value="sp_play">Spotify: Play / Pause</option>
                 <option value="sp_next">Spotify: Next Song</option>
                 <option value="sp_like">Spotify: Like Song</option>
+                <option value="wid_now_playing">Widget: Live Now Playing</option>
+                <option value="appvol_spotify_up">App Vol: Spotify +10%</option>
+                <option value="appvol_spotify_down">App Vol: Spotify -10%</option>
+                <option value="appvol_discord_mute">App Vol: Mute Discord</option>
               </optgroup>
             </select>
           </div>
@@ -184,6 +188,7 @@
             <select id="inp-type" class="input">
               <option value="hotkey">Keyboard Shortcut (Hotkey)</option>
               <option value="media">Media & Audio Key</option>
+              <option value="app_volume">Per-App Volume (Spotify / Discord / Chrome)</option>
               <option value="spotify">Spotify Control</option>
               <option value="volume_set">Set Exact PC Volume %</option>
               <option value="launch">Launch App / File / URI</option>
@@ -199,7 +204,7 @@
               <option value="sound">Soundboard / Alert Chime</option>
               <option value="nav_page">Switch Deck Page / Folder</option>
               <option value="timer">Timer / Pomodoro / Stopwatch</option>
-              <option value="widget">Live System Widget (CPU/RAM/Clock)</option>
+              <option value="widget">Live System Widget (CPU / Clock / Now Playing)</option>
             </select>
           </div>
 

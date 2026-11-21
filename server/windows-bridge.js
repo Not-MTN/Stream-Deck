@@ -186,6 +186,49 @@ interface IMMDeviceEnumerator {
 [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
 class MMDeviceEnumeratorCom {}
 
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionManager2 {
+    int GetAudioSessionControl(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr SessionControl);
+    int GetSimpleAudioVolume(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr AudioVolume);
+    int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
+}
+
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionEnumerator {
+    int GetCount(out int SessionCount);
+    int GetSession(int SessionCount, out IAudioSessionControl Session);
+}
+
+[Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl {
+    int NotImpl1();
+    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+}
+
+[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioSessionControl2 {
+    int NotImpl1();
+    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+    int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+    int GetGroupingParam(out Guid pRetVal);
+    int SetGroupingParam(ref Guid Override, ref Guid EventContext);
+    int NotImpl2();
+    int NotImpl3();
+    int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int GetProcessId(out uint pRetVal);
+}
+
+[Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISimpleAudioVolume {
+    int SetMasterVolume(float fLevel, ref Guid EventContext);
+    int GetMasterVolume(out float pfLevel);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid EventContext);
+    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+}
+
 public class DeckAudio {
     private static IAudioEndpointVolume GetVol() {
         var enumerator = new MMDeviceEnumeratorCom() as IMMDeviceEnumerator;
@@ -219,6 +262,61 @@ public class DeckAudio {
     public static void SetMute(bool mute) {
         Guid g = Guid.Empty;
         GetVol().SetMute(mute, ref g);
+    }
+
+    public static int AdjustAppVolume(string appFilter, string mode, int val, out bool mutedOut) {
+        mutedOut = false;
+        var enumerator = new MMDeviceEnumeratorCom() as IMMDeviceEnumerator;
+        IMMDevice dev;
+        enumerator.GetDefaultAudioEndpoint(0, 1, out dev);
+        Guid iid = typeof(IAudioSessionManager2).GUID;
+        object mgrObj;
+        dev.Activate(ref iid, 23, IntPtr.Zero, out mgrObj);
+        var mgr = (IAudioSessionManager2)mgrObj;
+        IAudioSessionEnumerator sesEnum;
+        mgr.GetSessionEnumerator(out sesEnum);
+        int count;
+        sesEnum.GetCount(out count);
+        string needle = (appFilter ?? "").ToLowerInvariant().Replace(".exe", "");
+        int matchedCount = 0;
+        int lastVol = -1;
+        for (int i = 0; i < count; i++) {
+            IAudioSessionControl ctrl;
+            sesEnum.GetSession(i, out ctrl);
+            var ctrl2 = ctrl as IAudioSessionControl2;
+            if (ctrl2 == null) continue;
+            uint pid;
+            ctrl2.GetProcessId(out pid);
+            string pname = "";
+            try {
+                if (pid > 0) pname = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+            } catch {}
+            string dname = "";
+            try { ctrl2.GetDisplayName(out dname); } catch {}
+            if (string.IsNullOrEmpty(needle) || pname.Contains(needle) || (dname != null && dname.ToLowerInvariant().Contains(needle))) {
+                var sav = ctrl as ISimpleAudioVolume;
+                if (sav == null) continue;
+                float cur = 1.0f;
+                sav.GetMasterVolume(out cur);
+                bool m = false;
+                sav.GetMute(out m);
+                Guid g = Guid.Empty;
+                if (mode == "mute") {
+                    m = !m;
+                    sav.SetMute(m, ref g);
+                } else {
+                    float next = mode == "set" ? (val / 100.0f) : (cur + (val / 100.0f));
+                    if (next < 0f) next = 0f;
+                    if (next > 1f) next = 1f;
+                    sav.SetMasterVolume(next, ref g);
+                    cur = next;
+                }
+                mutedOut = m;
+                lastVol = (int)Math.Round(cur * 100);
+                matchedCount++;
+            }
+        }
+        return matchedCount > 0 ? lastVol : -1;
     }
 }
 "@
@@ -458,6 +556,35 @@ while ($true) {
             }
             'active_window' {
                 $res.title = [DeckWin32]::ActiveWindowTitle()
+            }
+            'app_volume' {
+                $mutedOut = $false
+                $newLvl = [DeckAudio]::AdjustAppVolume([string]$req.app, [string]$req.mode, [int]$req.value, [ref]$mutedOut)
+                if ($newLvl -ge 0) {
+                    $res.appVolume = $newLvl
+                    $res.muted = $mutedOut
+                    $res.message = "$($req.app): $(if ($mutedOut) { 'Muted' } else { "$newLvl%" })"
+                } else {
+                    $res.ok = $false
+                    $res.error = "No active audio session for '$($req.app)' (play audio in that app first)"
+                }
+            }
+            'media_info' {
+                $title = ''
+                $artist = ''
+                $app = ''
+                $sp = Get-Process -Name 'Spotify' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1
+                if ($sp -and $sp.MainWindowTitle -and $sp.MainWindowTitle -notmatch '^Spotify') {
+                    $parts = $sp.MainWindowTitle -split ' - ', 2
+                    if ($parts.Count -eq 2) {
+                        $artist = $parts[0].Trim()
+                        $title = $parts[1].Trim()
+                        $app = 'Spotify'
+                    }
+                }
+                $res.title = $title
+                $res.artist = $artist
+                $res.app = $app
             }
             'notify' {
                 $ni = New-Object System.Windows.Forms.NotifyIcon
@@ -736,6 +863,21 @@ class OSBridge {
       return { ok: true, simulated: true, title: this._simState.activeWindow };
     }
     return this._sendWorker({ op: 'active_window' }, 2000);
+  }
+
+  async adjustAppVolume({ app = 'Spotify', mode = 'delta', value = 10 } = {}) {
+    if (!app) return { ok: false, error: 'Missing target app name' };
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, appVolume: 75, muted: false, message: `Simulated ${app} volume (${mode} ${value})` };
+    }
+    return this._sendWorker({ op: 'app_volume', app: String(app), mode: String(mode), value: Number(value) || 0 });
+  }
+
+  async getMediaInfo() {
+    if (!this.isWindows) {
+      return { ok: true, simulated: true, title: 'Midnight City', artist: 'M83', app: 'Spotify' };
+    }
+    return this._sendWorker({ op: 'media_info' }, 1800);
   }
 
   async listInstalledApps() {

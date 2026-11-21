@@ -7,9 +7,10 @@ echo   Stream Deck One-Click Setup (PC + Samsung Tab S2)
 echo =======================================================
 echo.
 
-:: 1. Check Node.js
+:: 1. Check Node.js (bundled portable tools\node\node.exe first!)
 set "NODE_EXE="
-where node >nul 2>nul && set "NODE_EXE=node"
+if exist "%~dp0tools\node\node.exe" set "NODE_EXE=%~dp0tools\node\node.exe"
+if "%NODE_EXE%"=="" where node >nul 2>nul && set "NODE_EXE=node"
 if "%NODE_EXE%"=="" if exist "%ProgramFiles%\nodejs\node.exe" set "NODE_EXE=%ProgramFiles%\nodejs\node.exe"
 if "%NODE_EXE%"=="" if exist "%LocalAppData%\Programs\nodejs\node.exe" set "NODE_EXE=%LocalAppData%\Programs\nodejs\node.exe"
 

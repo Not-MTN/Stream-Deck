@@ -21,18 +21,28 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class MainActivity extends Activity {
 
     private static final String PREFS = "stream_deck_prefs";
     private static final String KEY_WIFI_URL = "wifi_url";
+    private static final String KEY_SAVED_PCS = "saved_pcs";
     private static final int DEFAULT_PORT = 8420;
     private static final int DISCOVERY_PORT = 8421;
 
@@ -227,6 +237,13 @@ public class MainActivity extends Activity {
                     return;
                 }
 
+                String scanned = scanSubnetForPc();
+                if (scanned != null && !scanned.isEmpty()) {
+                    saveWifiUrlIfLan(scanned);
+                    loadOnUi(scanned);
+                    return;
+                }
+
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -235,6 +252,55 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    private String scanSubnetForPc() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null) return null;
+            int ipInt = wm.getConnectionInfo().getIpAddress();
+            if (ipInt == 0) return null;
+            final String prefix = (ipInt & 0xff) + "." + ((ipInt >> 8) & 0xff) + "." + ((ipInt >> 16) & 0xff) + ".";
+            final AtomicReference<String> found = new AtomicReference<String>(null);
+            ExecutorService pool = Executors.newFixedThreadPool(24);
+            for (int i = 1; i <= 254; i++) {
+                final String host = prefix + i;
+                pool.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (found.get() != null) return;
+                        if (isPortReachable(host, DEFAULT_PORT, 220) && isStreamDeckHealth(host, DEFAULT_PORT)) {
+                            found.compareAndSet(null, "http://" + host + ":" + DEFAULT_PORT + "/");
+                        }
+                    }
+                });
+            }
+            pool.shutdown();
+            pool.awaitTermination(2500, TimeUnit.MILLISECONDS);
+            pool.shutdownNow();
+            return found.get();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private boolean isStreamDeckHealth(String host, int port) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL("http://" + host + ":" + port + "/api/health");
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(350);
+            conn.setReadTimeout(350);
+            if (conn.getResponseCode() != 200) return false;
+            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+            String line = br.readLine();
+            br.close();
+            return line != null && line.contains("\"ok\":true");
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private void loadOnUi(final String url) {
@@ -298,8 +364,25 @@ public class MainActivity extends Activity {
     }
 
     private void saveWifiUrlIfLan(String url) {
-        if (!url.contains("127.0.0.1") && !url.contains("localhost")) {
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_WIFI_URL, url).apply();
+        if (url == null || url.isEmpty()) return;
+        String clean = url.trim();
+        if (!clean.endsWith("/")) clean += "/";
+        if (!clean.contains("127.0.0.1") && !clean.contains("localhost")) {
+            SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+            prefs.edit().putString(KEY_WIFI_URL, clean).apply();
+            try {
+                JSONArray arr = new JSONArray(prefs.getString(KEY_SAVED_PCS, "[]"));
+                JSONArray next = new JSONArray();
+                next.put(clean);
+                for (int i = 0; i < arr.length() && next.length() < 6; i++) {
+                    String item = arr.optString(i, "");
+                    if (!item.isEmpty() && !item.equals(clean)) {
+                        next.put(item);
+                    }
+                }
+                prefs.edit().putString(KEY_SAVED_PCS, next.toString()).apply();
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -329,21 +412,40 @@ public class MainActivity extends Activity {
     }
 
     private void showConnectionSetup(String errMsg) {
-        String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_WIFI_URL, "http://192.168.1.42:8420/");
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String saved = prefs.getString(KEY_WIFI_URL, "http://192.168.1.42:8420/");
+        String savedListJson = prefs.getString(KEY_SAVED_PCS, "[]");
+        StringBuilder savedHtml = new StringBuilder();
+        try {
+            JSONArray arr = new JSONArray(savedListJson);
+            for (int i = 0; i < arr.length(); i++) {
+                String pcUrl = arr.optString(i, "");
+                if (pcUrl.isEmpty()) continue;
+                String safePc = pcUrl.replace("\"", "&quot;").replace("<", "&lt;");
+                savedHtml.append("<button class='pc' onclick=\"AndroidBridge.switchPc('").append(safePc).append("')\">")
+                        .append(safePc.replace("http://", "").replace("/", ""))
+                        .append("</button>");
+            }
+        } catch (Exception ignored) {}
+
         String safeErr = errMsg == null ? "" : errMsg.replace("<", "&lt;").replace(">", "&gt;");
         String safeSaved = saved.replace("\"", "&quot;");
         String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
-                "<style>body{background:#000;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;}" +
-                ".box{width:340px;padding:20px;border:1px solid #1e293b;border-radius:14px;background:#0a0d12;}" +
-                "h2{margin:0 0 8px 0;font-size:18px;}p{font-size:13px;color:#94a3b8;}" +
+                "<style>body{background:#000;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:12px;}" +
+                ".box{width:380px;max-width:100%;padding:20px;border:1px solid #1e293b;border-radius:14px;background:#0a0d12;}" +
+                "h2{margin:0 0 8px 0;font-size:18px;}p{font-size:13px;color:#94a3b8;margin:4px 0 10px;}" +
                 "input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#000;color:#fff;font-size:14px;margin:8px 0;}" +
                 "button{width:100%;padding:11px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;margin-top:6px;}" +
-                ".sec{background:#1e293b;}.err{color:#f87171;font-size:12px;margin-top:6px;}</style></head><body>" +
+                ".sec{background:#1e293b;}.grn{background:#059669;}.pcs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}" +
+                ".pc{width:auto;padding:6px 10px;background:#172554;border:1px solid #3b82f6;font-size:12px;margin-top:0;}" +
+                ".err{color:#f87171;font-size:12px;margin-top:6px;}</style></head><body>" +
                 "<div class='box'><h2>Connect Stream Deck</h2>" +
-                "<p>Plug in via USB cable, auto-discover on Wi-Fi, or enter your Windows PC URL:</p>" +
+                "<p>Plug in via USB, scan your Wi-Fi automatically, or pick a saved PC:</p>" +
+                (savedHtml.length() > 0 ? "<div class='pcs'>" + savedHtml.toString() + "</div>" : "") +
                 "<input id='u' type='url' value=\"" + safeSaved + "\" placeholder='http://192.168.1.42:8420/'>" +
-                "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect over Wi-Fi</button>" +
-                "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Auto-Discover (USB / Wi-Fi)</button>" +
+                "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect to URL</button>" +
+                "<button class='grn' id='scanBtn' onclick=\"this.textContent='Scanning Wi-Fi...';AndroidBridge.scanSubnet()\">Scan Wi-Fi Network for PC</button>" +
+                "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Retry USB / Auto-Discover</button>" +
                 "<div class='err'>" + safeErr + "</div></div></body></html>";
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
     }
@@ -411,6 +513,47 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     resolveAndLoad(null);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void scanSubnet() {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final String scanned = scanSubnetForPc();
+                    if (scanned != null && !scanned.isEmpty()) {
+                        saveWifiUrlIfLan(scanned);
+                        loadOnUi(scanned);
+                    } else {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                showConnectionSetup("No PC found on Wi-Fi port 8420. Ensure SETUP-AND-START.bat is running and firewall is open.");
+                            }
+                        });
+                    }
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public String getSavedPcsJson() {
+            return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_SAVED_PCS, "[]");
+        }
+
+        @JavascriptInterface
+        public void switchPc(final String url) {
+            connectUrl(url);
+        }
+
+        @JavascriptInterface
+        public void openSetupScreen() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    showConnectionSetup("");
                 }
             });
         }
