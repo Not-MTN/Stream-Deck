@@ -201,8 +201,9 @@ class ActionExecutor {
       case 'sound': {
         const target = config.target || 'tablet';
         const clientSound = config.url || config.tone || 'chime';
+        const loop = Boolean(config.loop);
         if (target === 'tablet') {
-          return { ok: true, clientSound, message: 'Playing sound on tablet' };
+          return { ok: true, clientSound, clientLoop: loop, buttonId: button ? button.id : '', message: 'Playing sound on tablet' };
         }
         let pcPath = config.path || '';
         if (!pcPath && config.url && String(config.url).startsWith('/sounds/')) {
@@ -210,9 +211,54 @@ class ActionExecutor {
         }
         const pcRes = await this.bridge.playSound(pcPath);
         if (target === 'both') {
-          return { ...pcRes, clientSound };
+          return { ...pcRes, clientSound, clientLoop: loop, buttonId: button ? button.id : '' };
         }
         return pcRes;
+      }
+
+      case 'sound_stop':
+        return { ok: true, clientSoundStop: true, message: 'Stopped all soundboard audio' };
+
+      case 'obs_mixer': {
+        const act = config.action === 'mute' ? 'toggle_mute' : 'set_input_volume';
+        return this.obs.execute(act, { inputName: config.inputName || 'Mic/Aux', value: config.value });
+      }
+
+      case 'dial':
+      case 'dial_step': {
+        const dir = config.dir || 'press';
+        const mode = config.mode || 'pc_volume';
+        const step = Math.max(1, Math.min(25, parseInt(config.step, 10) || 4));
+        if (mode === 'pc_volume') {
+          if (dir === 'press') {
+            const r = await this.bridge.toggleMute();
+            if (typeof r.volume === 'number') this.onStateChange({ volume: r.volume, muted: Boolean(r.muted) });
+            return r;
+          }
+          const delta = dir === 'cw' ? step : -step;
+          const r = await this.bridge.deltaVolume(delta);
+          if (typeof r.volume === 'number') this.onStateChange({ volume: r.volume, muted: Boolean(r.muted) });
+          return r;
+        }
+        if (mode === 'app_volume') {
+          const appName = config.processName || config.app || 'Spotify';
+          if (dir === 'press') return this.bridge.adjustAppVolume({ app: appName, mode: 'mute', value: 0 });
+          return this.bridge.adjustAppVolume({ app: appName, mode: 'delta', value: dir === 'cw' ? step : -step });
+        }
+        if (mode === 'scroll') {
+          if (dir === 'press') return this.bridge.mouseControl({ action: 'click', button: 'left' });
+          return this.bridge.mouseControl({ action: 'scroll', delta: dir === 'cw' ? -120 : 120 });
+        }
+        if (mode === 'obs_input') {
+          if (dir === 'press') return this.obs.execute('toggle_mute', { inputName: config.inputName || 'Mic/Aux' });
+          return this.obs.execute('set_input_volume', { inputName: config.inputName || 'Mic/Aux', value: config.value });
+        }
+        if (mode === 'hotkey') {
+          const keys = dir === 'cw' ? config.cwKeys : dir === 'ccw' ? config.ccwKeys : config.pressKeys;
+          if (!keys) return { ok: true, message: 'Dial step' };
+          return this.bridge.sendHotkey(keys);
+        }
+        return { ok: true, message: `Dial (${dir})` };
       }
 
       case 'toggle': {
@@ -256,6 +302,10 @@ class ActionExecutor {
       case 'nav_page':
       case 'timer':
       case 'widget':
+      case 'folder':
+      case 'remote_pad':
+      case 'dictate':
+      case 'stream_chat':
         return { ok: true, clientOnly: true, message: `Handled on tablet (${type})` };
 
       default:

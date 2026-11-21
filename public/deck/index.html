@@ -29,6 +29,8 @@
 
       <div class="top-right">
         <button id="btn-switch-pc" class="icon-btn" type="button" style="display:none;" title="Switch PC">PCs</button>
+        <button id="btn-swipe-lock" class="icon-btn" type="button" title="Lock Page Swipe">Swipe</button>
+        <button id="btn-chat" class="icon-btn" type="button" title="Stream Chat">Chat</button>
         <button id="btn-remote" class="icon-btn" type="button" title="Mouse, Keyboard & Clipboard">Pad</button>
         <button id="btn-dim" class="icon-btn" type="button" title="OLED Dimmer">Dim</button>
         <button id="btn-fs" class="icon-btn" type="button" title="Fullscreen">Full</button>
@@ -101,6 +103,42 @@
         <button id="clip-push" class="icon-btn" type="button">Send to PC Clipboard</button>
       </div>
       <textarea id="clip-box" class="remote-clip" rows="2" placeholder="Clipboard text appears here..."></textarea>
+    </div>
+  </div>
+
+  <!-- Voice-to-PC Dictation Overlay -->
+  <div id="dictate-overlay" class="overlay" style="display:none;">
+    <div class="remote-box">
+      <div class="remote-head">
+        <strong>Voice-to-PC Dictation</strong>
+        <button id="dictate-close" class="icon-btn" type="button">Close</button>
+      </div>
+      <div id="dictate-status" style="font-size:12px;color:#94a3b8;margin-bottom:8px;">Speak using the Mic button or your keyboard voice mic, then tap Send to PC.</div>
+      <textarea id="dictate-text" class="remote-clip" rows="3" placeholder="Dictated text appears here..."></textarea>
+      <div class="remote-row" style="margin-top:8px;">
+        <button id="dictate-mic" class="icon-btn" type="button">Start Mic</button>
+        <button id="dictate-send" class="pin-btn" style="width:auto;flex:1;padding:9px 14px;margin-left:6px;" type="button">Type Into PC</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stream Chat & Alerts Overlay -->
+  <div id="chat-overlay" class="overlay" style="display:none;">
+    <div class="remote-box">
+      <div class="remote-head">
+        <strong>Live Stream Chat (Twitch IRC)</strong>
+        <button id="chat-close" class="icon-btn" type="button">Close</button>
+      </div>
+      <div class="remote-row">
+        <input id="chat-channel" class="remote-input" type="text" placeholder="Twitch channel name (e.g. shroud)">
+        <button id="chat-connect" class="pin-btn" style="width:auto;padding:8px 14px;" type="button">Join</button>
+      </div>
+      <div id="chat-feed" class="chat-feed">Enter a Twitch channel name and tap Join to watch live chat.</div>
+      <div class="remote-btns" style="margin-top:8px;margin-bottom:0;">
+        <button id="chat-marker" class="icon-btn" type="button">OBS Marker</button>
+        <button id="chat-replay" class="icon-btn" type="button">Save Replay</button>
+        <button id="chat-clear" class="icon-btn" type="button">Clear Feed</button>
+      </div>
     </div>
   </div>
 

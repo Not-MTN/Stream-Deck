@@ -10,11 +10,14 @@
     volume: 65,
     muted: false,
     micMuted: false,
-    obs: { connected: false, streaming: false, recording: false, currentScene: '' },
+    obs: { connected: false, streaming: false, recording: false, currentScene: '', inputs: [] },
     toggleStates: {},
     appVolValues: {}, // buttonId -> 0..100
+    dialValues: {},   // buttonId -> number
+    activeSounds: {}, // buttonId -> Audio
     liveValues: {},   // buttonId -> string
     timers: {},
+    swipeLocked: false,
     ws: null,
     wsConnected: false,
     token: '',
@@ -37,9 +40,25 @@
   var elQuickVol = document.getElementById('quick-vol');
   var elQuickVolVal = document.getElementById('quick-vol-val');
   var elBtnRemote = document.getElementById('btn-remote');
+  var elBtnSwipeLock = document.getElementById('btn-swipe-lock');
+  var elBtnChat = document.getElementById('btn-chat');
   var elBtnDim = document.getElementById('btn-dim');
   var elBtnFs = document.getElementById('btn-fs');
   var elBtnSwitchPc = document.getElementById('btn-switch-pc');
+  var elDictateOverlay = document.getElementById('dictate-overlay');
+  var elDictateClose = document.getElementById('dictate-close');
+  var elDictateStatus = document.getElementById('dictate-status');
+  var elDictateText = document.getElementById('dictate-text');
+  var elDictateMic = document.getElementById('dictate-mic');
+  var elDictateSend = document.getElementById('dictate-send');
+  var elChatOverlay = document.getElementById('chat-overlay');
+  var elChatClose = document.getElementById('chat-close');
+  var elChatChannel = document.getElementById('chat-channel');
+  var elChatConnect = document.getElementById('chat-connect');
+  var elChatFeed = document.getElementById('chat-feed');
+  var elChatMarker = document.getElementById('chat-marker');
+  var elChatReplay = document.getElementById('chat-replay');
+  var elChatClear = document.getElementById('chat-clear');
   var elPageTabs = document.getElementById('page-tabs');
   var elFolderBar = document.getElementById('folder-bar');
   var elFolderTitle = document.getElementById('folder-title');
@@ -110,11 +129,39 @@
     xhr.send(body ? JSON.stringify(body) : null);
   }
 
-  function playTone(kind) {
+  function stopAllSounds() {
+    for (var k in state.activeSounds) {
+      if (!Object.prototype.hasOwnProperty.call(state.activeSounds, k)) continue;
+      try {
+        state.activeSounds[k].pause();
+        state.activeSounds[k].currentTime = 0;
+      } catch (e) {}
+      delete state.activeSounds[k];
+    }
+  }
+
+  function playTone(kind, loop, btnId) {
     try {
       if (kind && String(kind).indexOf('/sounds/') === 0) {
+        if (btnId && state.activeSounds[btnId]) {
+          try {
+            state.activeSounds[btnId].pause();
+            state.activeSounds[btnId].currentTime = 0;
+          } catch (e) {}
+          delete state.activeSounds[btnId];
+          if (loop) {
+            renderGrid();
+            return;
+          }
+        }
         var audio = new Audio(kind);
+        audio.loop = Boolean(loop);
+        if (btnId) state.activeSounds[btnId] = audio;
+        audio.onended = function () {
+          if (btnId) delete state.activeSounds[btnId];
+        };
         audio.play();
+        if (loop) renderGrid();
         return;
       }
       var AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -203,6 +250,16 @@
     elTopBar.style.display = settings.showTopBar === false ? 'none' : 'flex';
     elPageTabs.style.display = settings.showPageTabs === false ? 'none' : 'flex';
     elVolWrap.style.display = settings.showVolumeBar === false ? 'none' : 'flex';
+    if (typeof settings.swipeLocked === 'boolean') {
+      state.swipeLocked = settings.swipeLocked;
+      updateSwipeLockBtn();
+    }
+  }
+
+  function updateSwipeLockBtn() {
+    if (!elBtnSwipeLock) return;
+    elBtnSwipeLock.className = state.swipeLocked ? 'icon-btn is-active' : 'icon-btn';
+    elBtnSwipeLock.textContent = state.swipeLocked ? 'Locked' : 'Swipe';
   }
 
   function formatTimeMMSS(totalSec) {
@@ -454,8 +511,24 @@
             ? '<div class="tile-icon-pill" style="background-color:' + pillBg + ';"><img class="tile-img" src="' + escapeHtml(btn.image) + '" alt=""></div>'
             : '<div class="tile-icon-pill" style="background-color:' + pillBg + ';color:' + escapeHtml(v.color) + ';"><div class="tile-icon">' + (window.DeckIcons ? window.DeckIcons.getSvg(v.icon, 26) : '') + '</div></div>';
           var hasHold = Boolean(btn.holdAction && btn.holdAction.type);
-          var isAppSlider = btn.type === 'app_volume' && btn.config && btn.config.action === 'slider';
+          var isAppSlider = (btn.type === 'app_volume' && btn.config && btn.config.action === 'slider') || btn.type === 'obs_mixer';
+          var isDial = btn.type === 'dial';
           var sliderVal = typeof state.appVolValues[btn.id] === 'number' ? state.appVolValues[btn.id] : (parseInt(btn.config && btn.config.value, 10) || 80);
+          if (btn.type === 'obs_mixer' && state.obs && state.obs.inputs) {
+            for (var oi = 0; oi < state.obs.inputs.length; oi++) {
+              if (state.obs.inputs[oi].name === ((btn.config && btn.config.inputName) || 'Mic/Aux')) {
+                sliderVal = state.obs.inputs[oi].volume;
+                if (state.obs.inputs[oi].muted) { v.badge = 'MUTED'; v.badgeClass = 'is-live'; }
+                break;
+              }
+            }
+          }
+          if (btn.type === 'sound' && state.activeSounds[btn.id]) {
+            v.badge = 'LOOP';
+            v.badgeClass = 'is-on';
+          }
+          var dialVal = typeof state.dialValues[btn.id] === 'number' ? state.dialValues[btn.id] : (btn.config && btn.config.mode === 'pc_volume' ? state.volume : 50);
+          var dialUnit = (btn.config && btn.config.unit !== undefined) ? btn.config.unit : '%';
 
           html +=
             '<button class="deck-tile" type="button" data-btn-id="' + escapeHtml(btn.id) + '" style="border-color:' + borderCol + ';">' +
@@ -463,13 +536,16 @@
             '<span class="tile-accent" style="background-color:' + escapeHtml(v.color) + ';"></span>' +
             (v.badge ? '<span class="tile-badge ' + v.badgeClass + '">' + escapeHtml(v.badge) + '</span>' : '') +
             (hasHold ? '<span class="tile-hold-dot" title="Hold for secondary action"></span>' : '') +
-            (isAppSlider
-              ? '<div class="tile-value" data-dyn-val="' + escapeHtml(btn.id) + '">' + sliderVal + '%</div>' +
-                '<input type="range" class="tile-slider" min="0" max="100" value="' + sliderVal + '" data-slider-btn="' + escapeHtml(btn.id) + '">'
-              : (v.valueText
-                ? '<div class="tile-value" data-dyn-val="' + escapeHtml(btn.id) + '">' + escapeHtml(v.valueText) + '</div>' +
-                  (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')
-                : iconHtml + (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : ''))) +
+            (isDial
+              ? '<div class="dial-ring" style="border-color:' + escapeHtml(v.color) + ';" data-dyn-val="' + escapeHtml(btn.id) + '">' + dialVal + escapeHtml(dialUnit) + '</div>' +
+                '<div class="dial-btns"><span class="dial-step-btn" data-dial-btn="' + escapeHtml(btn.id) + '" data-dial-dir="ccw">-</span><span class="dial-step-btn" data-dial-btn="' + escapeHtml(btn.id) + '" data-dial-dir="cw">+</span></div>'
+              : (isAppSlider
+                ? '<div class="tile-value" data-dyn-val="' + escapeHtml(btn.id) + '">' + sliderVal + '%</div>' +
+                  '<input type="range" class="tile-slider" min="0" max="100" value="' + sliderVal + '" data-slider-btn="' + escapeHtml(btn.id) + '">'
+                : (v.valueText
+                  ? '<div class="tile-value" data-dyn-val="' + escapeHtml(btn.id) + '">' + escapeHtml(v.valueText) + '</div>' +
+                    (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')
+                  : iconHtml + (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')))) +
             '<div class="tile-label">' + escapeHtml(v.label) + '</div>' +
             '</button>';
         } else {
@@ -505,6 +581,15 @@
           timer = setTimeout(function () {
             var btn = findBtnById(btnId);
             if (!btn) return;
+            if (btn.type === 'obs_mixer') {
+              var iname = (btn.config && btn.config.inputName) || 'Mic/Aux';
+              if (state.wsConnected && state.ws && state.ws.readyState === 1) {
+                state.ws.send(JSON.stringify({ type: 'action', actionType: 'obs_mixer', config: { inputName: iname, action: 'set', value: val } }));
+              } else {
+                xhrJson('POST', '/api/trigger', { action: { type: 'obs_mixer', config: { inputName: iname, action: 'set', value: val } } }, function () {});
+              }
+              return;
+            }
             var appName = (btn.config && (btn.config.processName || btn.config.app)) || 'Spotify';
             if (state.wsConnected && state.ws && state.ws.readyState === 1) {
               state.ws.send(JSON.stringify({
@@ -520,6 +605,23 @@
           }, 70);
         };
       })(sliders[s]);
+    }
+
+    var dialBtns = elGrid.getElementsByClassName('dial-step-btn');
+    for (var d = 0; d < dialBtns.length; d++) {
+      (function (db) {
+        var did = db.getAttribute('data-dial-btn');
+        var ddir = db.getAttribute('data-dial-dir');
+        function stopAndStep(ev) {
+          ev.stopPropagation();
+          if (ev.type === 'touchend') ev.preventDefault();
+          sendDialStep(did, ddir);
+        }
+        db.addEventListener('touchstart', function (e) { e.stopPropagation(); }, false);
+        db.addEventListener('mousedown', function (e) { e.stopPropagation(); }, false);
+        db.addEventListener('touchend', stopAndStep, false);
+        db.addEventListener('click', stopAndStep, false);
+      })(dialBtns[d]);
     }
 
     var tiles = elGrid.getElementsByClassName('deck-tile');
@@ -568,6 +670,20 @@
           if (!active) return;
           var x = (ev.touches && ev.touches[0]) ? ev.touches[0].clientX : (ev.clientX || 0);
           var y = (ev.touches && ev.touches[0]) ? ev.touches[0].clientY : (ev.clientY || 0);
+          var btnObj = findBtnById(id);
+          if (btnObj && btnObj.type === 'dial') {
+            var dyDial = startY - y;
+            var dxDial = x - startX;
+            var delta = Math.abs(dyDial) > Math.abs(dxDial) ? dyDial : dxDial;
+            if (Math.abs(delta) >= 22) {
+              moved = true;
+              if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+              sendDialStep(id, delta > 0 ? 'cw' : 'ccw');
+              startX = x;
+              startY = y;
+            }
+            return;
+          }
           if (Math.abs(x - startX) > 18 || Math.abs(y - startY) > 18) {
             moved = true;
             el.className = el.className.replace(/\bis-pressed\b/g, '').trim();
@@ -705,6 +821,28 @@
   }
   elAudioClose.onclick = function () { elAudioOverlay.style.display = 'none'; };
 
+  function sendDialStep(btnId, dir) {
+    var btn = findBtnById(btnId);
+    if (!btn) return;
+    var step = parseInt(btn.config && btn.config.step, 10) || 4;
+    var cur = typeof state.dialValues[btnId] === 'number' ? state.dialValues[btnId] : (btn.config && btn.config.mode === 'pc_volume' ? state.volume : 50);
+    if (dir === 'cw') cur = Math.min(100, cur + step);
+    else if (dir === 'ccw') cur = Math.max(0, cur - step);
+    state.dialValues[btnId] = cur;
+    var valEl = document.querySelector('[data-dyn-val="' + btnId + '"]');
+    var unit = (btn.config && btn.config.unit !== undefined) ? btn.config.unit : '%';
+    if (valEl) valEl.textContent = cur + unit;
+    var settings = (state.deck && state.deck.settings) || {};
+    if (settings.hapticFeedback && navigator.vibrate) {
+      try { navigator.vibrate(10); } catch (e) {}
+    }
+    if (state.wsConnected && state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: 'dial_step', buttonId: btnId, dir: dir, value: cur, requestId: 'd-' + (++state.reqSeq) }));
+    } else {
+      xhrJson('POST', '/api/trigger', { action: { type: 'dial_step', config: { mode: btn.config && btn.config.mode, dir: dir, value: cur } } }, function () {});
+    }
+  }
+
   function triggerButton(buttonId, isHold) {
     var btn = findBtnById(buttonId);
     if (!btn) return;
@@ -745,6 +883,31 @@
       return;
     }
 
+    if (!isHold && btn.type === 'dictate') {
+      openDictateOverlay();
+      return;
+    }
+
+    if (!isHold && btn.type === 'stream_chat') {
+      if (btn.config && btn.config.channel) elChatChannel.value = btn.config.channel;
+      elChatOverlay.style.display = 'flex';
+      if (btn.config && btn.config.channel) connectTwitchChat(btn.config.channel);
+      return;
+    }
+
+    if (!isHold && btn.type === 'dial') {
+      sendDialStep(buttonId, 'press');
+      return;
+    }
+
+    if (!isHold && btn.type === 'obs_mixer') {
+      var iname = (btn.config && btn.config.inputName) || 'Mic/Aux';
+      if (state.wsConnected && state.ws && state.ws.readyState === 1) {
+        state.ws.send(JSON.stringify({ type: 'action', actionType: 'obs_mixer', config: { inputName: iname, action: 'mute' } }));
+      }
+      return;
+    }
+
     if (!isHold && btn.type === 'timer') {
       var t = ensureTimerState(btn);
       t.running = !t.running;
@@ -778,8 +941,11 @@
 
   function handleActionResult(res) {
     if (!res) return;
+    if (res.clientSoundStop) {
+      stopAllSounds();
+    }
     if (res.clientSound) {
-      playTone(res.clientSound);
+      playTone(res.clientSound, Boolean(res.clientLoop), res.buttonId || '');
     }
     if (res.clientDim) {
       enterDim();
@@ -1349,10 +1515,132 @@
     }
   };
 
+  elBtnSwipeLock.onclick = function () {
+    state.swipeLocked = !state.swipeLocked;
+    updateSwipeLockBtn();
+    showToast(state.swipeLocked ? 'Swipe Locked (Safe for Gaming)' : 'Page Swipe Unlocked');
+  };
+
+  // Voice-to-PC Dictation
+  var speechRec = null;
+  function openDictateOverlay() {
+    elDictateOverlay.style.display = 'flex';
+    elDictateText.value = '';
+    elDictateText.focus();
+  }
+  elDictateClose.onclick = function () {
+    if (speechRec) { try { speechRec.stop(); } catch (e) {} }
+    elDictateOverlay.style.display = 'none';
+  };
+  elDictateMic.onclick = function () {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      elDictateStatus.textContent = 'Browser mic API unavailable — tap text box & use your Android keyboard mic!';
+      elDictateText.focus();
+      return;
+    }
+    try {
+      speechRec = new SR();
+      speechRec.lang = 'en-US';
+      speechRec.interimResults = true;
+      elDictateStatus.textContent = 'Listening...';
+      speechRec.onresult = function (ev) {
+        var out = '';
+        for (var i = 0; i < ev.results.length; i++) {
+          out += ev.results[i][0].transcript;
+        }
+        elDictateText.value = out;
+      };
+      speechRec.onerror = function () {
+        elDictateStatus.textContent = 'Mic error — tap text box & use your keyboard voice mic.';
+      };
+      speechRec.onend = function () {
+        elDictateStatus.textContent = 'Done listening. Tap Type Into PC to send.';
+      };
+      speechRec.start();
+    } catch (e) {
+      elDictateStatus.textContent = 'Tap text box & use your keyboard voice mic.';
+    }
+  };
+  elDictateSend.onclick = function () {
+    var txt = elDictateText.value;
+    if (!txt) return;
+    if (state.wsConnected && state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: 'action', actionType: 'type_text', config: { text: txt, mode: 'clipboard' } }));
+    } else {
+      xhrJson('POST', '/api/trigger', { action: { type: 'type_text', config: { text: txt, mode: 'clipboard' } } }, function () {});
+    }
+    elDictateOverlay.style.display = 'none';
+    showToast('Typed onto PC!');
+  };
+
+  // Stream Chat (Anonymous Twitch IRC WebSocket)
+  var chatWs = null;
+  function appendChatLine(user, text) {
+    var row = document.createElement('div');
+    row.className = 'chat-line';
+    row.innerHTML = '<span class="chat-user">' + escapeHtml(user) + ':</span>' + escapeHtml(text);
+    elChatFeed.appendChild(row);
+    while (elChatFeed.children.length > 80) {
+      elChatFeed.removeChild(elChatFeed.firstChild);
+    }
+    elChatFeed.scrollTop = elChatFeed.scrollHeight;
+  }
+  function connectTwitchChat(channel) {
+    var ch = String(channel || '').toLowerCase().replace(/^#/, '').trim();
+    if (!ch) return;
+    if (chatWs) { try { chatWs.close(); } catch (e) {} }
+    elChatFeed.innerHTML = '';
+    appendChatLine('System', 'Connecting to #' + ch + '...');
+    try {
+      chatWs = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+      chatWs.onopen = function () {
+        chatWs.send('CAP REQ :twitch.tv/tags');
+        chatWs.send('PASS SCHMOOPIIE');
+        chatWs.send('NICK justinfan' + (10000 + Math.floor(Math.random() * 80000)));
+        chatWs.send('JOIN #' + ch);
+        appendChatLine('System', 'Joined #' + ch + ' live chat!');
+      };
+      chatWs.onmessage = function (ev) {
+        var lines = String(ev.data || '').split('\r\n');
+        for (var i = 0; i < lines.length; i++) {
+          var ln = lines[i];
+          if (ln.indexOf('PING') === 0) { chatWs.send('PONG :tmi.twitch.tv'); continue; }
+          var pIdx = ln.indexOf(' PRIVMSG ');
+          if (pIdx !== -1) {
+            var msgIdx = ln.indexOf(' :', pIdx);
+            var msgTxt = msgIdx !== -1 ? ln.slice(msgIdx + 2) : '';
+            var uMatch = ln.match(/:([^!]+)!/);
+            var uName = uMatch ? uMatch[1] : 'chatter';
+            appendChatLine(uName, msgTxt);
+          }
+        }
+      };
+      chatWs.onerror = function () { appendChatLine('System', 'Chat connection failed'); };
+    } catch (e) {
+      appendChatLine('System', 'WebSocket unsupported');
+    }
+  }
+  elBtnChat.onclick = function () { elChatOverlay.style.display = 'flex'; };
+  elChatClose.onclick = function () { elChatOverlay.style.display = 'none'; };
+  elChatConnect.onclick = function () { connectTwitchChat(elChatChannel.value); };
+  elChatClear.onclick = function () { elChatFeed.innerHTML = ''; };
+  elChatMarker.onclick = function () {
+    if (state.wsConnected && state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: 'action', actionType: 'obs', config: { action: 'create_marker', name: 'Stream Marker' } }));
+    }
+  };
+  elChatReplay.onclick = function () {
+    if (state.wsConnected && state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: 'action', actionType: 'obs', config: { action: 'save_replay' } }));
+    }
+  };
+
   // Horizontal swipe on grid to switch pages (strict ES5)
   var swipeStartX = 0;
   var swipeStartY = 0;
   elGrid.addEventListener('touchstart', function (ev) {
+    if (state.swipeLocked) return;
     if (ev.target && ev.target.className && String(ev.target.className).indexOf('tile-slider') !== -1) return;
     if (ev.touches && ev.touches[0]) {
       swipeStartX = ev.touches[0].clientX;
@@ -1360,6 +1648,7 @@
     }
   }, false);
   elGrid.addEventListener('touchend', function (ev) {
+    if (state.swipeLocked) return;
     if (ev.target && ev.target.className && String(ev.target.className).indexOf('tile-slider') !== -1) return;
     if (!ev.changedTouches || !ev.changedTouches[0] || !state.deck || !state.deck.pages) return;
     var dx = ev.changedTouches[0].clientX - swipeStartX;

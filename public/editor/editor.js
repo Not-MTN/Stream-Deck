@@ -857,6 +857,7 @@
           <option value="save_replay">Save Replay Buffer</option>
           <option value="set_scene">Switch Scene</option>
           <option value="toggle_mute">Mute / Unmute Audio Input</option>
+          <option value="create_marker">Add Recording / Stream Marker</option>
         </select>
         <div id="obs-extra-wrap" style="margin-top:8px;"></div>
       `;
@@ -1007,10 +1008,15 @@
             </select>
             <label class="btn-mini" for="inp-sound-file">Upload<input id="inp-sound-file" type="file" accept="audio/*" hidden></label>
           </div>
+          <label class="check-row" style="margin-top:6px;"><input id="cfg-snd-loop" type="checkbox" ${cfg.loop ? 'checked' : ''}> Loop sound until tapped again / Stop All</label>
           ${sel.value !== 'tablet' ? `<label class="field-label" style="margin-top:8px;">Or PC File Path (Optional)</label><input id="cfg-snd-path" class="input" type="text" value="${escapeHtml(cfg.path || '')}" placeholder="C:\\Windows\\Media\\chimes.wav">` : ''}
         `;
         $('cfg-snd-tone').value = cfg.tone || 'chime';
         bindInput('cfg-snd-tone', 'tone');
+        $('cfg-snd-loop').onchange = () => {
+          cfg.loop = $('cfg-snd-loop').checked;
+          scheduleSave();
+        };
         $('cfg-snd-url').value = cfg.url || '';
         $('cfg-snd-url').onchange = () => {
           cfg.url = $('cfg-snd-url').value;
@@ -1046,6 +1052,88 @@
       sel.onchange = () => {
         cfg.target = sel.value;
         renderSnd();
+        scheduleSave();
+      };
+    } else if (btn.type === 'sound_stop') {
+      area.innerHTML = `<div class="muted">Stops every looping or playing soundboard effect on your phone/tablet immediately.</div>`;
+    } else if (btn.type === 'dictate') {
+      area.innerHTML = `<div class="muted">Opens a Voice-to-PC dictation pad on your phone/tablet so anything you speak is typed straight into the active Windows app.</div>`;
+    } else if (btn.type === 'stream_chat') {
+      area.innerHTML = `
+        <label class="field-label">Twitch Channel Name (Anonymous Read-Only)</label>
+        <input id="cfg-chat-ch" class="input" type="text" value="${escapeHtml(cfg.channel || '')}" placeholder="e.g. shroud">
+      `;
+      bindInput('cfg-chat-ch', 'channel');
+    } else if (btn.type === 'obs_mixer') {
+      area.innerHTML = `
+        <label class="field-label">OBS Audio Input Name</label>
+        <div class="row-gap">
+          <input id="cfg-om-in" class="input" type="text" value="${escapeHtml(cfg.inputName || 'Mic/Aux')}" placeholder="Mic/Aux or Desktop Audio">
+          <button id="btn-om-scan" class="btn-mini" type="button">Scan OBS</button>
+        </div>
+        <select id="cfg-om-pick" class="input" style="display:none;margin-top:6px;"></select>
+      `;
+      bindInput('cfg-om-in', 'inputName');
+      $('btn-om-scan').onclick = async () => {
+        const pk = $('cfg-om-pick');
+        pk.style.display = 'block';
+        const r = await api('GET', '/api/obs/inputs');
+        const list = (r && r.inputs) || [];
+        pk.innerHTML = list.length
+          ? '<option value="">-- Choose OBS Input --</option>' + list.map((i) => `<option value="${escapeHtml(i.name)}">${escapeHtml(i.name)} (${i.volume}%)</option>`).join('')
+          : '<option value="">Connect OBS in Settings first</option>';
+        pk.onchange = () => {
+          if (!pk.value) return;
+          cfg.inputName = pk.value;
+          $('cfg-om-in').value = pk.value;
+          scheduleSave();
+        };
+      };
+    } else if (btn.type === 'dial') {
+      area.innerHTML = `
+        <label class="field-label">Rotary Dial Mode</label>
+        <select id="cfg-dial-mode" class="input">
+          <option value="pc_volume">PC Master Volume (Press = Mute)</option>
+          <option value="app_volume">Per-App Volume (Press = Mute)</option>
+          <option value="scroll">Mouse Wheel / Timeline Scrub</option>
+          <option value="obs_input">OBS Audio Input Fader</option>
+          <option value="hotkey">Custom Hotkeys (CW / CCW / Press)</option>
+        </select>
+        <div class="row-gap" style="margin-top:6px;">
+          <div style="flex:1;"><label class="field-label">Step Size</label><input id="cfg-dial-step" class="input" type="number" min="1" max="25" value="${parseInt(cfg.step, 10) || 4}"></div>
+          <div style="flex:1;"><label class="field-label">Unit Label</label><input id="cfg-dial-unit" class="input" type="text" value="${escapeHtml(cfg.unit !== undefined ? cfg.unit : '%')}"></div>
+        </div>
+        <div id="cfg-dial-extra" style="margin-top:6px;"></div>
+      `;
+      $('cfg-dial-mode').value = cfg.mode || 'pc_volume';
+      bindInput('cfg-dial-step', 'step', (v) => parseInt(v, 10) || 4);
+      bindInput('cfg-dial-unit', 'unit');
+      const drawDialExtra = () => {
+        const ex = $('cfg-dial-extra');
+        const m = $('cfg-dial-mode').value;
+        if (m === 'app_volume') {
+          ex.innerHTML = `<label class="field-label">App Process Name</label><input id="cfg-dial-proc" class="input" type="text" value="${escapeHtml(cfg.processName || 'spotify')}">`;
+          bindInput('cfg-dial-proc', 'processName');
+        } else if (m === 'obs_input') {
+          ex.innerHTML = `<label class="field-label">OBS Input Name</label><input id="cfg-dial-obs" class="input" type="text" value="${escapeHtml(cfg.inputName || 'Mic/Aux')}">`;
+          bindInput('cfg-dial-obs', 'inputName');
+        } else if (m === 'hotkey') {
+          ex.innerHTML = `
+            <label class="field-label">Turn Clockwise (+) Hotkey</label><input id="cfg-dial-cw" class="input" type="text" value="${escapeHtml(cfg.cwKeys || 'Ctrl+Plus')}">
+            <label class="field-label" style="margin-top:4px;">Turn Counter-Clockwise (-) Hotkey</label><input id="cfg-dial-ccw" class="input" type="text" value="${escapeHtml(cfg.ccwKeys || 'Ctrl+Minus')}">
+            <label class="field-label" style="margin-top:4px;">Center Press Hotkey</label><input id="cfg-dial-pr" class="input" type="text" value="${escapeHtml(cfg.pressKeys || '')}">
+          `;
+          bindInput('cfg-dial-cw', 'cwKeys');
+          bindInput('cfg-dial-ccw', 'ccwKeys');
+          bindInput('cfg-dial-pr', 'pressKeys');
+        } else {
+          ex.innerHTML = '';
+        }
+      };
+      drawDialExtra();
+      $('cfg-dial-mode').onchange = () => {
+        cfg.mode = $('cfg-dial-mode').value;
+        drawDialExtra();
         scheduleSave();
       };
     } else if (btn.type === 'nav_page') {
@@ -1176,6 +1264,12 @@
           audio_out_picker: { label: 'Audio Out', icon: 'headphones', color: '#06b6d4', type: 'audio_output', config: { action: 'picker', deviceName: '' } },
           wid_pc_vitals: { label: 'PC Vitals', icon: 'cpu', color: '#10b981', type: 'widget', config: { widget: 'pc_vitals' }, colSpan: 2 },
           wid_live_fetch: { label: 'GitHub Stars', icon: 'star', color: '#eab308', type: 'widget', config: { widget: 'live_fetch', url: 'https://api.github.com/repos/Not-MTN/Stream-Deck', path: 'stargazers_count', unit: 'Stars' } },
+          dial_pc_vol: { label: 'Master Dial', icon: 'sliders', color: '#6366f1', type: 'dial', config: { mode: 'pc_volume', step: 5, unit: '%' } },
+          dial_scroll: { label: 'Timeline Dial', icon: 'rotate_cw', color: '#0ea5e9', type: 'dial', config: { mode: 'scroll', step: 4, unit: '' } },
+          obs_mixer_mic: { label: 'OBS Mic', icon: 'mic', color: '#a855f7', type: 'obs_mixer', config: { inputName: 'Mic/Aux', value: 85 } },
+          dictate_pc: { label: 'Voice Type', icon: 'mic', color: '#10b981', type: 'dictate', config: {} },
+          stream_chat: { label: 'Stream Chat', icon: 'twitch', color: '#9146ff', type: 'stream_chat', config: { channel: '' } },
+          sound_stop: { label: 'Stop Sounds', icon: 'x', color: '#ef4444', type: 'sound_stop', config: {} },
           remote_pad: { label: 'Trackpad', icon: 'grid', color: '#8b5cf6', type: 'remote_pad', config: {} },
           folder_new: { label: 'Folder', icon: 'folder', color: '#f59e0b', type: 'folder', config: { cols: 4, rows: 3, buttons: [] } },
           smart_home_http: { label: 'Desk Lamp', icon: 'sparkles', color: '#f59e0b', type: 'http', config: { method: 'POST', url: 'http://homeassistant.local:8123/api/services/light/toggle', body: '{"entity_id":"light.desk"}' } },
@@ -1652,6 +1746,7 @@
     $('set-sound').checked = Boolean(s.soundFeedback);
     $('set-autoswitch').checked = Boolean(s.autoSwitchEnabled);
     $('set-autodim').checked = Boolean(s.autoDimOnLock);
+    $('set-swipelock').checked = Boolean(s.swipeLocked);
     $('set-screensaver').value = s.screensaverMinutes || 0;
     $('set-pin').value = '';
     delete appState.deck.settings._clearPin;
@@ -1678,6 +1773,7 @@
     s.soundFeedback = $('set-sound').checked;
     s.autoSwitchEnabled = $('set-autoswitch').checked;
     s.autoDimOnLock = $('set-autodim').checked;
+    s.swipeLocked = $('set-swipelock').checked;
     s.screensaverMinutes = parseInt($('set-screensaver').value, 10) || 0;
     const pinVal = $('set-pin').value.trim();
     if (pinVal) s.pin = pinVal;
@@ -1781,6 +1877,250 @@
     $('adb-pin-input').value = '';
     const stepsHtml = res.steps && res.steps.length ? `<div class="muted" style="margin-top:4px;">Steps: ${res.steps.map(escapeHtml).join(' → ')}</div>` : '';
     $('adb-result-box').innerHTML = `<strong>${res.ok ? 'Launched!' : 'Launch Failed'}:</strong> ${escapeHtml(res.message || res.error || '')}${stepsHtml}`;
+  };
+
+  // Single-page Export / Import (.deckpage.json)
+  $('btn-export-page').onclick = () => {
+    const p = getCurrentPage();
+    if (!p) return;
+    window.location.href = `/api/pages/${encodeURIComponent(p.id)}/export`;
+  };
+
+  $('import-page-file').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      const res = await api('POST', '/api/pages/import', parsed);
+      if (res.ok && res.deck) {
+        appState.deck = res.deck;
+        appState.currentPageId = res.page.id;
+        appState.folderStack = [];
+        appState.selectedSlot = null;
+        renderAll();
+        showToast(`Imported page "${res.page.name}"!`);
+      } else {
+        showToast(res.error || 'Page import failed');
+      }
+    } catch {
+      showToast('Invalid .deckpage.json file');
+    }
+    e.target.value = '';
+  };
+
+  // Custom Button Builder & Step-by-Step Guide
+  const BUILDER_META = {
+    launch: {
+      icon: 'grid',
+      fields: `<label class="field-label">3. App Name, .exe Path, or Folder Path</label><input id="bld-f1" class="input" type="text" placeholder="spotify, discord, obs64, calc.exe, or C:\\MyApp\\app.exe">`,
+      guide: `<ol><li>Enter a short app name (<code>discord</code>, <code>steam</code>, <code>telegram</code>, <code>obs64</code>, <code>vlc</code>, <code>chrome</code>) OR paste the full <code>.exe</code> / folder path.</li><li><strong>How to copy an app path on Windows:</strong> Hold <strong>Shift + Right-click</strong> any file or shortcut &rarr; click <em>Copy as path</em>, then paste it here.</li><li>Microsoft Store / Xbox apps are also found automatically by name!</li></ol>`,
+      build: () => ({ type: 'launch', config: { target: $('bld-f1').value.trim() || 'notepad.exe', args: '' } }),
+    },
+    open_url: {
+      icon: 'globe',
+      fields: `<label class="field-label">3. Website URL</label><input id="bld-f1" class="input" type="url" placeholder="https://www.youtube.com">`,
+      guide: `<ol><li>Paste any link (e.g. <code>https://chat.openai.com</code> or your local router/dashboard URL).</li><li>Tapping the tile on your phone/tablet opens it immediately in your Windows PC's default browser.</li></ol>`,
+      build: () => ({ type: 'open_url', config: { url: $('bld-f1').value.trim() || 'https://www.google.com' } }),
+    },
+    hotkey: {
+      icon: 'command',
+      fields: `<label class="field-label">3. Keyboard Shortcut</label><input id="bld-f1" class="input" type="text" placeholder="Ctrl+Shift+M, Alt+Tab, Win+D, F5">`,
+      guide: `<ol><li>Write keys separated by <code>+</code> such as <code>Ctrl+C</code>, <code>Ctrl+Shift+S</code>, <code>Alt+F10</code>, or single keys like <code>F13</code> or <code>Space</code>.</li><li>Tip: After adding, you can click <strong>Record</strong> in the right sidebar to capture any key combo automatically!</li></ol>`,
+      build: () => ({ type: 'hotkey', config: { keys: $('bld-f1').value.trim() || 'Ctrl+C' } }),
+    },
+    dial: {
+      icon: 'sliders',
+      fields: `<label class="field-label">3. Dial Controls</label><select id="bld-f1" class="input"><option value="pc_volume">PC Master Volume</option><option value="app_volume">Spotify / App Volume</option><option value="scroll">Mouse Scroll / Timeline Scrub</option><option value="hotkey">Custom Hotkeys (e.g. [ / ] Brush Size)</option></select><div id="bld-f2-wrap" style="margin-top:6px;"></div>`,
+      guide: `<ol><li><strong>Drag up/down or left/right</strong> on the tile on your phone/tablet to rotate clockwise/counter-clockwise, or tap <code>-</code> / <code>+</code>.</li><li>Tap the center ring to trigger the Press action (e.g. Mute).</li><li>Works great for editing timelines, Photoshop brush sizes, and audio mixing!</li></ol>`,
+      build: () => {
+        const m = $('bld-f1').value;
+        if (m === 'app_volume') return { type: 'dial', config: { mode: 'app_volume', processName: ($('bld-f2') && $('bld-f2').value) || 'spotify', step: 5, unit: '%' } };
+        if (m === 'hotkey') return { type: 'dial', config: { mode: 'hotkey', cwKeys: ']', ccwKeys: '[', pressKeys: '', step: 1, unit: '' } };
+        return { type: 'dial', config: { mode: m, step: 5, unit: m === 'pc_volume' ? '%' : '' } };
+      },
+    },
+    sound: {
+      icon: 'music',
+      fields: `<label class="field-label">3. Built-in Sound Effect</label><select id="bld-f1" class="input"><option value="airhorn">Airhorn</option><option value="laser">Laser Zap</option><option value="powerup">Power-Up</option><option value="success">Success Ding</option><option value="buzz">Game Buzzer</option><option value="chime">Chime</option></select>`,
+      guide: `<ol><li>Choose a built-in sound effect now, OR drag &amp; drop any <code>.mp3</code> / <code>.wav</code> file from your PC directly onto any grid slot!</li><li>You can also enable <strong>Loop</strong> and add a <em>Stop All Sounds</em> button on the same page.</li></ol>`,
+      build: () => ({ type: 'sound', config: { target: 'tablet', tone: $('bld-f1').value } }),
+    },
+    dictate: {
+      icon: 'mic',
+      fields: ``,
+      guide: `<ol><li>Tapping this button opens a <strong>Voice-to-PC Dictation</strong> pad on your phone/tablet.</li><li>Tap <em>Start Mic</em> (or your phone keyboard's microphone button), speak naturally, and tap <strong>Type Into PC</strong> to paste straight into Discord, Word, or ChatGPT on Windows!</li></ol>`,
+      build: () => ({ type: 'dictate', config: {} }),
+    },
+    obs_mixer: {
+      icon: 'sliders',
+      fields: `<label class="field-label">3. OBS Audio Input Name</label><input id="bld-f1" class="input" type="text" value="Mic/Aux" placeholder="Mic/Aux or Desktop Audio">`,
+      guide: `<ol><li>Enable <strong>Tools &rarr; WebSocket Server Settings</strong> in OBS Studio 28+ and connect in <em>Deck &amp; OBS Settings</em>.</li><li>Enter the exact audio source name from OBS (e.g. <code>Mic/Aux</code>). You get a live fader slider + mute button right on the tile!</li></ol>`,
+      build: () => ({ type: 'obs_mixer', config: { inputName: $('bld-f1').value.trim() || 'Mic/Aux', value: 80 } }),
+    },
+    stream_chat: {
+      icon: 'twitch',
+      fields: `<label class="field-label">3. Twitch Channel Name</label><input id="bld-f1" class="input" type="text" placeholder="e.g. shroud">`,
+      guide: `<ol><li>Enter any Twitch channel name (no login or OAuth token needed).</li><li>Tap the tile on your tablet/phone to open a live scrolling chat feed with 1-tap <strong>OBS Marker</strong> and <strong>Save Replay</strong> buttons!</li></ol>`,
+      build: () => ({ type: 'stream_chat', config: { channel: $('bld-f1').value.trim() } }),
+    },
+    folder: {
+      icon: 'folder',
+      fields: ``,
+      guide: `<ol><li>Creates a <strong>Nested Folder</strong> tile that opens its own 4&times;3 sub-grid when tapped on the tablet/phone.</li><li>After adding it, select the folder tile and click <strong>Open Folder to Edit Buttons &rarr;</strong> in the right sidebar to fill it with buttons!</li></ol>`,
+      build: () => ({ type: 'folder', config: { cols: 4, rows: 3, buttons: [] } }),
+    },
+    http: {
+      icon: 'sparkles',
+      fields: `<label class="field-label">3. Webhook URL (POST/GET)</label><input id="bld-f1" class="input" type="url" placeholder="http://homeassistant.local:8123/api/services/light/toggle"><label class="field-label" style="margin-top:6px;">JSON Body (Optional)</label><input id="bld-f2" class="input" type="text" placeholder='{"entity_id":"light.desk"}'>`,
+      guide: `<ol><li>Great for Home Assistant, WLED LED strips, IFTTT, or local scripts.</li><li>Paste the endpoint URL and optional JSON body; the PC sends the request on your local network so the tablet never hits CORS errors.</li></ol>`,
+      build: () => ({ type: 'http', config: { method: $('bld-f2').value.trim() ? 'POST' : 'GET', url: $('bld-f1').value.trim(), body: $('bld-f2').value.trim() } }),
+    },
+    widget: {
+      icon: 'cpu',
+      fields: `<label class="field-label">3. JSON URL (leave blank for PC Vitals CPU/GPU/RAM/Disk)</label><input id="bld-f1" class="input" type="url" placeholder="https://api.github.com/repos/Not-MTN/Stream-Deck"><label class="field-label" style="margin-top:6px;">JSON Field Path (e.g. stargazers_count)</label><input id="bld-f2" class="input" type="text" placeholder="stargazers_count">`,
+      guide: `<ol><li>Leave the URL blank to add a live <strong>PC Vitals (CPU / GPU / RAM / Disk)</strong> monitor tile.</li><li>Or enter any JSON API URL + dot-path (e.g. <code>stargazers_count</code> or <code>main.temp</code>) to show a live updating counter!</li></ol>`,
+      build: () => {
+        const u = $('bld-f1').value.trim();
+        return u
+          ? { type: 'widget', config: { widget: 'live_fetch', url: u, path: $('bld-f2').value.trim(), unit: 'Live' } }
+          : { type: 'widget', config: { widget: 'pc_vitals' } };
+      },
+    },
+  };
+
+  function openBuilderModal() {
+    $('modal-builder').style.display = 'flex';
+    const drawBuilder = () => {
+      const m = BUILDER_META[$('bld-kind').value];
+      $('bld-dynamic-fields').innerHTML = m.fields;
+      $('bld-guide').innerHTML = m.guide;
+      if ($('bld-kind').value === 'dial' && $('bld-f1')) {
+        $('bld-f1').onchange = () => {
+          $('bld-f2-wrap').innerHTML = $('bld-f1').value === 'app_volume'
+            ? `<label class="field-label">App Name</label><input id="bld-f2" class="input" type="text" value="spotify">`
+            : '';
+        };
+      }
+    };
+    $('bld-kind').onchange = drawBuilder;
+    drawBuilder();
+  }
+
+  $('btn-open-builder').onclick = openBuilderModal;
+  if ($('btn-empty-builder')) $('btn-empty-builder').onclick = openBuilderModal;
+
+  $('bld-test').onclick = async () => {
+    const m = BUILDER_META[$('bld-kind').value];
+    const spec = m.build();
+    const res = await api('POST', '/api/trigger', { type: spec.type, config: spec.config, fromEditor: true });
+    showToast(res.ok ? (res.message || 'Test worked!') : (res.error || 'Test failed'));
+  };
+
+  $('bld-add').onclick = () => {
+    const surface = getActiveSurface();
+    if (!surface) return;
+    const total = surface.cols * surface.rows;
+    const used = new Set(surface.buttons.map((b) => b.slot));
+    let free = -1;
+    for (let i = 0; i < total; i++) { if (!used.has(i)) { free = i; break; } }
+    if (free === -1) {
+      showToast('Current page is full — increase Cols/Rows or create a New Page!');
+      return;
+    }
+    const kind = $('bld-kind').value;
+    const m = BUILDER_META[kind];
+    const spec = m.build();
+    const [cs, rs] = $('bld-size').value.split('x').map((n) => parseInt(n, 10) || 1);
+    const newBtn = {
+      id: `btn-${Date.now().toString(36)}-${free}`,
+      slot: free,
+      colSpan: cs,
+      rowSpan: rs,
+      label: $('bld-label').value.trim() || kind.toUpperCase(),
+      icon: m.icon,
+      color: $('bld-color').value || '#3b82f6',
+      type: spec.type,
+      config: spec.config,
+    };
+    surface.buttons.push(newBtn);
+    appState.selectedSlot = free;
+    scheduleSave();
+    renderGrid();
+    renderInspector();
+    $('modal-builder').style.display = 'none';
+    showToast(`Added "${newBtn.label}" to slot ${free + 1}!`);
+  };
+
+  // Scheduled Routines Manager
+  function renderSchedules() {
+    const list = appState.deck.schedules || [];
+    const el = $('sch-list');
+    if (!list.length) {
+      el.innerHTML = '<div class="muted">No scheduled routines yet. Add one above to automate your PC &amp; tablet!</div>';
+      return;
+    }
+    el.innerHTML = list.map((sc, idx) => `
+      <div class="lan-pill" style="margin-bottom:6px;">
+        <div>
+          <input type="checkbox" class="sch-tog" data-idx="${idx}" ${sc.enabled ? 'checked' : ''}>
+          <strong>${escapeHtml(sc.time)}</strong> · ${escapeHtml(sc.name)} <span class="muted">(${escapeHtml(sc.action)})</span>
+        </div>
+        <button class="btn-mini btn-danger-ghost sch-del" data-idx="${idx}" type="button">Delete</button>
+      </div>
+    `).join('');
+    el.querySelectorAll('.sch-tog').forEach((c) => {
+      c.onchange = () => {
+        list[parseInt(c.getAttribute('data-idx'), 10)].enabled = c.checked;
+        scheduleSave();
+      };
+    });
+    el.querySelectorAll('.sch-del').forEach((b) => {
+      b.onclick = () => {
+        list.splice(parseInt(b.getAttribute('data-idx'), 10), 1);
+        scheduleSave();
+        renderSchedules();
+      };
+    });
+  }
+
+  $('btn-schedules').onclick = () => {
+    appState.deck.schedules = appState.deck.schedules || [];
+    const syncSchTargets = () => {
+      const act = $('sch-action').value;
+      const tSel = $('sch-target');
+      if (act === 'page') {
+        tSel.style.display = 'inline-block';
+        tSel.innerHTML = appState.deck.pages.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
+      } else if (act === 'button') {
+        tSel.style.display = 'inline-block';
+        const allBtns = [];
+        for (const p of appState.deck.pages) for (const b of p.buttons) allBtns.push({ id: b.id, label: `${p.name}: ${b.label}` });
+        tSel.innerHTML = allBtns.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.label)}</option>`).join('');
+      } else {
+        tSel.style.display = 'none';
+      }
+    };
+    $('sch-action').onchange = syncSchTargets;
+    syncSchTargets();
+    renderSchedules();
+    $('modal-schedules').style.display = 'flex';
+  };
+
+  $('sch-add').onclick = () => {
+    appState.deck.schedules = appState.deck.schedules || [];
+    appState.deck.schedules.push({
+      id: `sch-${Date.now().toString(36)}`,
+      name: $('sch-name').value.trim() || 'Routine',
+      enabled: true,
+      time: $('sch-time').value || '23:00',
+      days: [0, 1, 2, 3, 4, 5, 6],
+      action: $('sch-action').value,
+      targetId: $('sch-target').style.display !== 'none' ? $('sch-target').value : '',
+    });
+    $('sch-name').value = '';
+    scheduleSave();
+    renderSchedules();
+    showToast('Routine saved!');
   };
 
   // WebSocket live connection for Editor

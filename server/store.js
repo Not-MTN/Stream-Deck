@@ -104,6 +104,25 @@ const PAGE_TEMPLATES = {
       { id: 'tpl-s-ping', slot: 3, label: 'Test API', icon: 'globe', color: '#14b8a6', type: 'http', config: { method: 'GET', url: 'https://httpbin.org/get', body: '' } },
     ],
   },
+  sim_racing: {
+    name: 'Sim Racing & Gamepad Deck',
+    icon: 'gamepad',
+    cols: 4,
+    rows: 3,
+    buttons: [
+      { id: 'tpl-sr-back', slot: 0, label: 'Home', icon: 'arrow_left', color: '#64748b', type: 'nav_page', config: { pageId: 'home' } },
+      { id: 'tpl-sr-ign', slot: 1, label: 'Ignition', icon: 'power', color: '#ef4444', type: 'hotkey', config: { keys: 'I' } },
+      { id: 'tpl-sr-lit', slot: 2, label: 'Headlights', icon: 'sun', color: '#f59e0b', type: 'toggle', config: { activeLabel: 'High Beam', activeColor: '#3b82f6', activeIcon: 'sun', onAction: { type: 'hotkey', config: { keys: 'L' } }, offAction: { type: 'hotkey', config: { keys: 'L' } } } },
+      { id: 'tpl-sr-pit', slot: 3, label: 'Pit Limiter', icon: 'alert_triangle', color: '#eab308', type: 'hotkey', config: { keys: 'P' } },
+      { id: 'tpl-sr-wip', slot: 4, label: 'Wipers', icon: 'rotate_cw', color: '#06b6d4', type: 'hotkey', config: { keys: 'W' } },
+      { id: 'tpl-sr-dial', slot: 5, label: 'Brake Bias', icon: 'sliders', color: '#8b5cf6', type: 'dial', config: { mode: 'hotkey', cwKeys: 'Plus', ccwKeys: 'Minus', pressKeys: 'R', unit: '%' } },
+      { id: 'tpl-sr-tc', slot: 6, label: 'TC / ABS', icon: 'zap', color: '#10b981', type: 'hotkey', config: { keys: 'T' } },
+      { id: 'tpl-sr-rec', slot: 7, label: 'Save Replay', icon: 'film', color: '#ec4899', type: 'hotkey', config: { keys: 'Alt+F10' } },
+      { id: 'tpl-sr-mic', slot: 8, label: 'Radio Mic', icon: 'mic', color: '#3b82f6', type: 'mic_mute', config: {} },
+      { id: 'tpl-sr-cam', slot: 9, label: 'Camera View', icon: 'camera', color: '#14b8a6', type: 'hotkey', config: { keys: 'C' } },
+      { id: 'tpl-sr-hud', slot: 10, label: 'PC Vitals', icon: 'cpu', color: '#10b981', type: 'widget', config: { widget: 'pc_vitals' }, colSpan: 2 },
+    ],
+  },
 };
 
 class DeckStore {
@@ -147,6 +166,7 @@ class DeckStore {
         screensaverMinutes: 0,
         autoSwitchEnabled: false,
         autoDimOnLock: false,
+        swipeLocked: false,
         obs: {
           enabled: false,
           url: 'ws://127.0.0.1:4455',
@@ -154,6 +174,17 @@ class DeckStore {
         },
         ...(deck.settings || {}),
       },
+      schedules: Array.isArray(deck.schedules)
+        ? deck.schedules.map((sc, idx) => ({
+            id: String(sc.id || `sch-${Date.now()}-${idx}`),
+            name: String(sc.name || 'Routine'),
+            enabled: sc.enabled !== false,
+            time: String(sc.time || '09:00'),
+            days: Array.isArray(sc.days) ? sc.days.map((d) => parseInt(d, 10)).filter((d) => d >= 0 && d <= 6) : [0, 1, 2, 3, 4, 5, 6],
+            action: String(sc.action || 'dim'), // 'button' | 'page' | 'dim' | 'lock'
+            targetId: String(sc.targetId || ''),
+          }))
+        : [],
       pages: Array.isArray(deck.pages) ? deck.pages : [],
     };
     out.settings.obs = {
@@ -345,6 +376,75 @@ class DeckStore {
       .readdirSync(SOUNDS_DIR)
       .filter((f) => /\.(wav|mp3|ogg|m4a|webm)$/i.test(f))
       .map((f) => ({ filename: f, url: `/sounds/${f}` }));
+  }
+
+  exportPage(pageId) {
+    const page = this.deck.pages.find((p) => p.id === pageId);
+    if (!page) return null;
+    const copy = JSON.parse(JSON.stringify(page));
+    const assets = {};
+    const collectAssets = (btns) => {
+      for (const b of btns || []) {
+        if (b.image && String(b.image).startsWith('/icons/')) {
+          const fp = this.getIconFilePath(b.image.replace('/icons/', ''));
+          if (fp) {
+            const ext = path.extname(fp).slice(1).toLowerCase();
+            const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+            assets[b.image] = `data:${mime};base64,${fs.readFileSync(fp).toString('base64')}`;
+          }
+        }
+        if (b.config && b.config.url && String(b.config.url).startsWith('/sounds/')) {
+          const fp = this.getSoundFilePath(b.config.url.replace('/sounds/', ''));
+          if (fp) {
+            const ext = path.extname(fp).slice(1).toLowerCase();
+            const mime = ext === 'mp3' ? 'audio/mpeg' : `audio/${ext}`;
+            assets[b.config.url] = `data:${mime};base64,${fs.readFileSync(fp).toString('base64')}`;
+          }
+        }
+        if (b.type === 'folder' && b.config && Array.isArray(b.config.buttons)) {
+          collectAssets(b.config.buttons);
+        }
+      }
+    };
+    collectAssets(copy.buttons);
+    return { format: 'tab-stream-deck-page-v1', page: copy, assets };
+  }
+
+  importPage(payload) {
+    const srcPage = payload && payload.page ? payload.page : payload;
+    if (!srcPage || !Array.isArray(srcPage.buttons)) {
+      throw new Error('Invalid .deckpage.json format');
+    }
+    const assets = (payload && payload.assets) || {};
+    const urlMap = {};
+    for (const [oldUrl, dataUrl] of Object.entries(assets)) {
+      try {
+        if (String(oldUrl).startsWith('/icons/')) {
+          const nu = this.saveCustomIcon(dataUrl);
+          if (nu) urlMap[oldUrl] = nu;
+        } else if (String(oldUrl).startsWith('/sounds/')) {
+          const ns = this.saveCustomSound(dataUrl, path.basename(oldUrl));
+          if (ns && ns.url) urlMap[oldUrl] = ns.url;
+        }
+      } catch (_) {}
+    }
+    const pageCopy = JSON.parse(JSON.stringify(srcPage));
+    const suffix = Date.now().toString(36);
+    pageCopy.id = `page-${suffix}`;
+    const rewrite = (btns, prefix) =>
+      (btns || []).map((b, idx) => {
+        const nb = { ...b, id: `btn-${prefix}-${idx}` };
+        if (nb.image && urlMap[nb.image]) nb.image = urlMap[nb.image];
+        if (nb.config && nb.config.url && urlMap[nb.config.url]) nb.config.url = urlMap[nb.config.url];
+        if (nb.type === 'folder' && nb.config && Array.isArray(nb.config.buttons)) {
+          nb.config.buttons = rewrite(nb.config.buttons, `${prefix}-f${idx}`);
+        }
+        return nb;
+      });
+    pageCopy.buttons = rewrite(pageCopy.buttons, suffix);
+    const normalized = this._normalize({ ...this.deck, pages: [...this.deck.pages, pageCopy] });
+    this.save(normalized);
+    return normalized.pages[normalized.pages.length - 1];
   }
 }
 

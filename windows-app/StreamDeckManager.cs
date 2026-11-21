@@ -551,16 +551,21 @@ namespace StreamDeckManager
                     try
                     {
                         string netJson = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/network");
-                        int uIdx = netJson.IndexOf("\"primaryUrl\":\"", StringComparison.Ordinal);
-                        if (uIdx != -1)
+                        var urls = new System.Collections.Generic.List<string>();
+                        int upos = 0;
+                        while ((upos = netJson.IndexOf("\"url\":\"http://", upos, StringComparison.Ordinal)) != -1)
                         {
-                            uIdx += 14;
-                            int uEnd = netJson.IndexOf("\"", uIdx, StringComparison.Ordinal);
-                            if (uEnd > uIdx)
+                            upos += 7;
+                            int uEnd = netJson.IndexOf("\"", upos, StringComparison.Ordinal);
+                            if (uEnd > upos)
                             {
-                                string lanUrl = netJson.Substring(uIdx, uEnd - uIdx);
-                                lblStatus.Text = "Ready! Tablet Wi-Fi URL: " + lanUrl;
+                                string u = netJson.Substring(upos, uEnd - upos);
+                                if (!urls.Contains(u)) urls.Add(u);
                             }
+                        }
+                        if (urls.Count > 0)
+                        {
+                            lblStatus.Text = "Wi-Fi URLs: " + string.Join("  |  ", urls.ToArray());
                         }
                     }
                     catch { }

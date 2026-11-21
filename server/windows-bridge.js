@@ -1106,6 +1106,15 @@ class OSBridge {
     return this._sendWorker({ op: 'volume_set', volume: clamped });
   }
 
+  async deltaVolume(delta) {
+    const d = Number(delta) || 0;
+    if (!this.isWindows) {
+      this._simState.volume = Math.max(0, Math.min(100, (this._simState.volume || 65) + d));
+      return { ok: true, simulated: true, volume: this._simState.volume, muted: this._simState.muted };
+    }
+    return this._sendWorker({ op: 'volume_delta', delta: d });
+  }
+
   async toggleMute() {
     if (!this.isWindows) {
       this._simState.muted = !this._simState.muted;

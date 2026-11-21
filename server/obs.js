@@ -21,6 +21,7 @@ class OBSClient extends EventEmitter {
       replayBuffer: false,
       currentScene: '',
       scenes: [],
+      inputs: [],
       lastError: '',
     };
     this._reqCounter = 0;
@@ -112,7 +113,7 @@ class OBSClient extends EventEmitter {
         d: {
           rpcVersion: 1,
           ...(auth ? { authentication: auth } : {}),
-          eventSubscriptions: 33, // General + Scenes + Outputs
+          eventSubscriptions: 1 | 4 | 8 | 64, // General + Scenes + Inputs + Outputs
         },
       });
     } else if (op === 2) {
@@ -150,6 +151,14 @@ class OBSClient extends EventEmitter {
       this.state.replayBuffer = Boolean(data.outputActive);
     } else if (type === 'SceneListChanged') {
       this.state.scenes = (data.scenes || []).map((s) => s.sceneName);
+    } else if (type === 'InputMuteStateChanged') {
+      const inp = this.state.inputs.find((i) => i.name === data.inputName);
+      if (inp) inp.muted = Boolean(data.inputMuted);
+    } else if (type === 'InputVolumeChanged') {
+      const inp = this.state.inputs.find((i) => i.name === data.inputName);
+      if (inp && typeof data.inputVolumeMul === 'number') {
+        inp.volume = Math.round(Math.sqrt(Math.max(0, Math.min(1, data.inputVolumeMul))) * 100);
+      }
     }
     this.emit('state', this.getState());
   }
@@ -175,10 +184,11 @@ class OBSClient extends EventEmitter {
   async refreshStatus() {
     if (!this.state.connected) return this.getState();
     try {
-      const [scenes, stream, record] = await Promise.all([
+      const [scenes, stream, record, inputList] = await Promise.all([
         this.request('GetSceneList').catch(() => null),
         this.request('GetStreamStatus').catch(() => null),
         this.request('GetRecordStatus').catch(() => null),
+        this.request('GetInputList').catch(() => null),
       ]);
       if (scenes) {
         this.state.currentScene = scenes.currentProgramSceneName || '';
@@ -188,6 +198,21 @@ class OBSClient extends EventEmitter {
       if (record) {
         this.state.recording = Boolean(record.outputActive);
         this.state.recordPaused = Boolean(record.outputPaused);
+      }
+      if (inputList && Array.isArray(inputList.inputs)) {
+        const audioInputs = [];
+        for (const inp of inputList.inputs.slice(0, 12)) {
+          const vol = await this.request('GetInputVolume', { inputName: inp.inputName }).catch(() => null);
+          if (!vol) continue;
+          const mute = await this.request('GetInputMute', { inputName: inp.inputName }).catch(() => ({ inputMuted: false }));
+          const mul = typeof vol.inputVolumeMul === 'number' ? vol.inputVolumeMul : 1;
+          audioInputs.push({
+            name: inp.inputName,
+            volume: Math.round(Math.sqrt(Math.max(0, Math.min(1, mul))) * 100),
+            muted: Boolean(mute && mute.inputMuted),
+          });
+        }
+        this.state.inputs = audioInputs;
       }
     } catch (_) {}
     this.emit('state', this.getState());
@@ -225,8 +250,26 @@ class OBSClient extends EventEmitter {
         case 'save_replay':
           await this.request('SaveReplayBuffer');
           break;
-        case 'toggle_mute':
-          await this.request('ToggleInputMute', { inputName: params.inputName || 'Mic/Aux' });
+        case 'toggle_mute': {
+          const name = params.inputName || 'Mic/Aux';
+          const r = await this.request('ToggleInputMute', { inputName: name });
+          const inp = this.state.inputs.find((i) => i.name === name);
+          if (inp && typeof r.inputMuted === 'boolean') inp.muted = r.inputMuted;
+          break;
+        }
+        case 'set_input_volume': {
+          const name = params.inputName || 'Mic/Aux';
+          const pct = Math.max(0, Math.min(100, Number(params.value) || 0));
+          const mul = Math.pow(pct / 100, 2);
+          await this.request('SetInputVolume', { inputName: name, inputVolumeMul: mul });
+          const inp = this.state.inputs.find((i) => i.name === name);
+          if (inp) inp.volume = pct;
+          break;
+        }
+        case 'create_marker':
+          await this.request('CreateRecordChapter', { chapterName: params.name || 'Stream Marker' }).catch(async () => {
+            await this.request('SaveReplayBuffer');
+          });
           break;
         default:
           return { ok: false, error: `Unknown OBS action: ${action}` };

@@ -326,7 +326,33 @@ async function runTests() {
     assert.strictEqual(savedFolder.colSpan, 2);
     const trigNested = await requestJson(baseUrl, 'POST', '/api/trigger', { buttonId: 'btn-in-folder-1' });
     assert.strictEqual(trigNested.body.ok, true);
-    console.log('  [PASS] Windows app picker, custom icons, soundboard, app_volume, mic_mute, audio_output, clipboard, folders, multi-size tiles, and Wi-Fi diag');
+
+    // Rotary dial, sound_stop, obs inputs, single-page export/import, schedules, swipeLocked, sim_racing template
+    const trigDial = await requestJson(baseUrl, 'POST', '/api/trigger', { type: 'dial_step', config: { mode: 'pc_volume', dir: 'cw', step: 5 }, fromEditor: true });
+    assert.strictEqual(trigDial.body.ok, true);
+    const trigStopSnd = await requestJson(baseUrl, 'POST', '/api/trigger', { type: 'sound_stop', config: {}, fromEditor: true });
+    assert.strictEqual(trigStopSnd.body.clientSoundStop, true);
+    const obsInputsRes = await requestJson(baseUrl, 'GET', '/api/obs/inputs');
+    assert.strictEqual(obsInputsRes.status, 200);
+    assert.ok(Array.isArray(obsInputsRes.body.inputs));
+
+    const addSim = await requestJson(baseUrl, 'POST', '/api/templates/sim_racing', {});
+    assert.strictEqual(addSim.status, 200);
+    const pagePkg = await requestJson(baseUrl, 'GET', `/api/pages/${addSim.body.page.id}/export`);
+    assert.strictEqual(pagePkg.status, 200);
+    assert.strictEqual(pagePkg.body.format, 'tab-stream-deck-page-v1');
+    const pageImp = await requestJson(baseUrl, 'POST', '/api/pages/import', pagePkg.body);
+    assert.strictEqual(pageImp.status, 200);
+    assert.strictEqual(pageImp.body.ok, true);
+
+    const sDeck = (await requestJson(baseUrl, 'GET', '/api/deck?editor=1')).body;
+    sDeck.settings.swipeLocked = true;
+    sDeck.schedules = [{ id: 'sch-1', name: 'Night Dim', enabled: true, time: '23:30', days: [0, 1, 2, 3, 4, 5, 6], action: 'dim', targetId: '' }];
+    const sSaved = await requestJson(baseUrl, 'PUT', '/api/deck', sDeck);
+    assert.strictEqual(sSaved.body.deck.settings.swipeLocked, true);
+    assert.strictEqual(sSaved.body.deck.schedules.length, 1);
+
+    console.log('  [PASS] Windows app picker, custom icons, soundboard, dials, OBS inputs, folders, page export/import, schedules, and Wi-Fi diag');
 
     // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
     if (app.discovery && app.discovery.active) {

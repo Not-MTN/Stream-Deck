@@ -188,6 +188,35 @@ function createApp(opts = {}) {
   }, 2000);
   if (autoSwitchTimer.unref) autoSwitchTimer.unref();
 
+  // Scheduled Routines (checks every 15s, triggers once per matching minute)
+  const lastScheduleRuns = new Map();
+  const scheduleTimer = setInterval(async () => {
+    const list = store.deck && Array.isArray(store.deck.schedules) ? store.deck.schedules : [];
+    if (list.length === 0) return;
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const curTime = `${hh}:${mm}`;
+    const curDay = now.getDay();
+    const minuteKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${curTime}`;
+    for (const sc of list) {
+      if (!sc.enabled || sc.time !== curTime) continue;
+      if (Array.isArray(sc.days) && !sc.days.includes(curDay)) continue;
+      if (lastScheduleRuns.get(sc.id) === minuteKey) continue;
+      lastScheduleRuns.set(sc.id, minuteKey);
+      if (sc.action === 'button' && sc.targetId) {
+        await executor.triggerButton(sc.targetId, { deviceName: 'Schedule: ' + sc.name }).catch(() => {});
+      } else if (sc.action === 'page' && sc.targetId) {
+        wss.broadcast({ type: 'switch_page', pageId: sc.targetId, windowTitle: 'Routine: ' + sc.name }, (c) => c.role === 'deck' && c.authenticated);
+      } else if (sc.action === 'dim') {
+        wss.broadcast({ type: 'pc_locked', locked: true }, (c) => c.role === 'deck' && !c.dimmed);
+      } else if (sc.action === 'lock') {
+        await bridge.systemAction('lock').catch(() => {});
+      }
+    }
+  }, 15000);
+  if (scheduleTimer.unref) scheduleTimer.unref();
+
   // WebSocket handling
   wss.on('connection', (client) => {
     const pinRequired = Boolean(store.deck.settings && store.deck.settings.pin);
@@ -321,6 +350,14 @@ function createApp(opts = {}) {
 
       if (msg.type === 'clipboard_set') {
         const r = await bridge.setClipboard(msg.text || '');
+        client.send({ type: 'result', requestId: msg.requestId, ...r });
+        return;
+      }
+
+      if (msg.type === 'dial_step') {
+        const btnFound = msg.buttonId ? store.findButton(msg.buttonId) : null;
+        const cfg = (btnFound && btnFound.button && btnFound.button.config) || msg.config || {};
+        const r = await executor.executeAction('dial_step', { ...cfg, dir: msg.dir || 'press', value: msg.value });
         client.send({ type: 'result', requestId: msg.requestId, ...r });
       }
     });
@@ -665,6 +702,29 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           return sendJson(res, 200, { ok: true, ...saved });
         }
 
+        if (req.method === 'GET' && pathname === '/api/obs/inputs') {
+          return sendJson(res, 200, { ok: true, connected: obs.state.connected, inputs: obs.state.inputs || [] });
+        }
+
+        if (req.method === 'GET' && pathname.startsWith('/api/pages/') && pathname.endsWith('/export')) {
+          const pid = decodeURIComponent(pathname.slice('/api/pages/'.length, -'/export'.length));
+          const pkg = store.exportPage(pid);
+          if (!pkg) return sendJson(res, 404, { ok: false, error: 'Page not found' });
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${pid}.deckpage.json"`,
+          });
+          return res.end(JSON.stringify(pkg, null, 2));
+        }
+
+        if (req.method === 'POST' && pathname === '/api/pages/import') {
+          const body = await readJsonBody(req);
+          const page = store.importPage(body);
+          const sanitized = sanitizeDeckForDeckClient();
+          wss.broadcast({ type: 'deck_updated', deck: sanitized }, (c) => c.authenticated);
+          return sendJson(res, 200, { ok: true, page, deck: sanitized });
+        }
+
         if (req.method === 'POST' && pathname === '/api/trigger') {
           const body = await readJsonBody(req);
           if (!body.fromEditor && !isAuthorized(req, body.pin || body.token)) {
@@ -677,8 +737,9 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
             });
             return sendJson(res, 200, result);
           }
-          if (body.type) {
-            const result = await executor.executeAction(body.type, body.config || {});
+          const actObj = body.action && body.action.type ? body.action : body;
+          if (actObj.type) {
+            const result = await executor.executeAction(actObj.type, actObj.config || {});
             return sendJson(res, 200, result);
           }
           return sendJson(res, 400, { ok: false, error: 'Provide buttonId or type' });
@@ -888,6 +949,7 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
   function shutdown() {
     clearInterval(statsTimer);
     clearInterval(autoSwitchTimer);
+    clearInterval(scheduleTimer);
     if (discovery) discovery.stop();
     obs.disconnect();
     wss.closeAll();

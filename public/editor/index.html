@@ -21,6 +21,8 @@
 
       <div class="topbar-actions">
         <button class="btn btn-primary" id="btn-tablet-remote" type="button">Launch on Tablet (USB/Wi-Fi)</button>
+        <button class="btn" id="btn-open-builder" type="button" style="background:#059669;border-color:#10b981;color:#fff;">+ Add Button &amp; Guide</button>
+        <button class="btn" id="btn-schedules" type="button">Schedules</button>
         <button class="btn" id="btn-pair" type="button">QR Pair</button>
         <button class="btn" id="btn-settings" type="button">Deck & OBS Settings</button>
         <a class="btn" href="/" target="_blank">Open Tablet View ↗</a>
@@ -65,6 +67,8 @@
             <input id="page-autoswitch-input" class="input" style="width:155px;" type="text" placeholder="Auto-switch app (e.g. Code)" title="Automatically switch to this page when the active Windows window title contains this text">
             <button class="btn-mini" id="btn-page-up" type="button" title="Move Page Up">▲</button>
             <button class="btn-mini" id="btn-page-down" type="button" title="Move Page Down">▼</button>
+            <button class="btn-mini" id="btn-export-page" type="button" title="Export just this page (.deckpage.json)">Export Page</button>
+            <label class="btn-mini" for="import-page-file" title="Import a .deckpage.json file">Import Page<input id="import-page-file" type="file" accept=".json,.deckpage.json" hidden></label>
             <button class="btn-mini btn-danger-ghost" id="btn-del-page" type="button">Delete Page</button>
           </div>
           <div class="row-gap">
@@ -101,6 +105,7 @@
       <aside class="inspector" id="inspector">
         <div id="inspector-empty" class="inspector-empty">
           <p>Select a button on the grid to customize its icon, color, and PC action — or click an empty <strong>+</strong> slot to create one.</p>
+          <button class="btn btn-primary" id="btn-empty-builder" type="button" style="margin-top:10px;width:100%;">+ Open Custom Button Builder &amp; Instructions</button>
         </div>
         <div id="inspector-form" class="inspector-form" style="display:none;">
           <div class="panel-header">
@@ -163,6 +168,12 @@
               <optgroup label="Smart Tools &amp; Widgets">
                 <option value="wid_pc_vitals">Widget: PC Vitals (CPU/GPU/RAM/Disk)</option>
                 <option value="wid_live_fetch">Widget: Live Counter / API Fetch</option>
+                <option value="dial_pc_vol">Rotary Dial: PC Master Volume</option>
+                <option value="dial_scroll">Rotary Dial: Mouse Scroll / Timeline Scrub</option>
+                <option value="obs_mixer_mic">OBS Mixer: Mic/Aux Fader</option>
+                <option value="dictate_pc">Voice-to-PC Dictation</option>
+                <option value="stream_chat">Live Twitch Stream Chat</option>
+                <option value="sound_stop">Soundboard: Stop All Sounds</option>
                 <option value="remote_pad">Remote Trackpad &amp; Clipboard</option>
                 <option value="folder_new">Nested Folder (Sub-Grid)</option>
                 <option value="smart_home_http">Smart Home Webhook (Home Assistant / WLED)</option>
@@ -228,6 +239,11 @@
               <option value="toggle">Two-State Toggle Button</option>
               <option value="multi">Multi-Action Macro Sequence</option>
               <option value="sound">Soundboard / Alert Chime</option>
+              <option value="sound_stop">Stop All Soundboard Sounds</option>
+              <option value="dial">Virtual Rotary Dial / Knob</option>
+              <option value="obs_mixer">OBS Audio Mixer Fader</option>
+              <option value="dictate">Voice-to-PC Dictation</option>
+              <option value="stream_chat">Live Stream Chat (Twitch IRC)</option>
               <option value="nav_page">Switch Deck Page</option>
               <option value="timer">Timer / Pomodoro / Stopwatch</option>
               <option value="widget">Live System Widget (CPU / GPU / Clock / Media / Counter)</option>
@@ -315,6 +331,7 @@
           <label class="check-row"><input id="set-sound" type="checkbox"> Subtle Click Tone on Tap</label>
           <label class="check-row"><input id="set-autoswitch" type="checkbox"> Auto-Switch Deck Page on Active Windows App</label>
           <label class="check-row"><input id="set-autodim" type="checkbox"> Auto-Dim Tablet OLED When Windows PC Locks</label>
+          <label class="check-row"><input id="set-swipelock" type="checkbox"> Lock Page Swipe on Tablet (Sim / Gaming Mode)</label>
 
           <label class="field-label" for="set-screensaver">Auto OLED Dimmer (minutes, 0 = off)</label>
           <input id="set-screensaver" class="input" type="number" min="0" max="120" value="0">
@@ -395,6 +412,103 @@
             </ul>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Button Builder & Step-by-Step Guide Modal -->
+  <div id="modal-builder" class="modal-backdrop" style="display:none;">
+    <div class="modal" style="max-width:860px;width:95%;">
+      <div class="modal-header">
+        <h3>Custom Button Builder &amp; Step-by-Step Instructions</h3>
+        <button class="btn-mini" data-close-modal="modal-builder" type="button">✕</button>
+      </div>
+      <div class="settings-grid">
+        <div class="settings-section">
+          <h4>1. What Do You Want This Button To Do?</h4>
+          <label class="field-label" for="bld-kind">Button Category</label>
+          <select id="bld-kind" class="input">
+            <option value="launch">Open Any Windows App, Game, or Folder</option>
+            <option value="open_url">Open Any Website / Web App</option>
+            <option value="hotkey">Run a Keyboard Shortcut / Game Macro</option>
+            <option value="dial">Virtual Rotary Dial / Knob (Volume, Scroll, Brush, Timeline)</option>
+            <option value="sound">Play Soundboard Effect (MP3/WAV or Built-in)</option>
+            <option value="dictate">Voice-to-PC Dictation (Speak on Phone -&gt; Type on PC)</option>
+            <option value="obs_mixer">OBS Studio Audio Mixer Fader</option>
+            <option value="stream_chat">Live Twitch Stream Chat Viewer</option>
+            <option value="folder">Nested Folder (Group Many Buttons in 1 Tile)</option>
+            <option value="http">Smart Home / Webhook (Home Assistant, WLED, API)</option>
+            <option value="widget">Live Counter / System Vitals Widget</option>
+          </select>
+
+          <label class="field-label" style="margin-top:10px;" for="bld-label">2. Button Name (Shown on Tablet/Phone)</label>
+          <input id="bld-label" class="input" type="text" placeholder="e.g. My App, Copy, Lights">
+
+          <div id="bld-dynamic-fields" style="margin-top:8px;"></div>
+
+          <div class="row-gap" style="margin-top:10px;">
+            <div style="flex:1;">
+              <label class="field-label" for="bld-size">Tile Size</label>
+              <select id="bld-size" class="input">
+                <option value="1x1">1×1 Normal</option>
+                <option value="2x1">2×1 Wide</option>
+                <option value="1x2">1×2 Tall</option>
+                <option value="2x2">2×2 Large</option>
+              </select>
+            </div>
+            <div style="width:90px;">
+              <label class="field-label" for="bld-color">Color</label>
+              <input id="bld-color" type="color" class="input" value="#3b82f6" style="height:36px;padding:2px;">
+            </div>
+          </div>
+
+          <div class="row-gap" style="margin-top:12px;">
+            <button class="btn" id="bld-test" type="button">Test on PC Now</button>
+            <button class="btn btn-primary" id="bld-add" type="button" style="flex:1;">Add Button to Current Page</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h4>Step-by-Step Instructions</h4>
+          <div id="bld-guide" class="pair-tips" style="font-size:12.5px;line-height:1.5;"></div>
+          <div class="pair-tips" style="margin-top:10px;font-size:12px;">
+            <strong>Quick Pro Tips:</strong>
+            <ul>
+              <li><strong>Drag &amp; Drop:</strong> You can also drag any <code>.mp3</code>/<code>.wav</code> sound, <code>.png</code>/<code>.gif</code> image, or website link from your browser directly onto any grid slot!</li>
+              <li><strong>Dual Actions:</strong> After adding a button, select it in the right sidebar to attach a <em>Long-Press (Hold 0.65s)</em> secondary action.</li>
+              <li><strong>Custom Animated Icons:</strong> Upload any <code>.gif</code> in the right sidebar — animations stay live on your tablet/phone.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scheduled Routines Modal -->
+  <div id="modal-schedules" class="modal-backdrop" style="display:none;">
+    <div class="modal" style="max-width:720px;width:94%;">
+      <div class="modal-header">
+        <h3>Scheduled Routines (Auto-Run by Time)</h3>
+        <button class="btn-mini" data-close-modal="modal-schedules" type="button">✕</button>
+      </div>
+      <div class="settings-section">
+        <div class="row-gap" style="flex-wrap:wrap;margin-bottom:10px;">
+          <input id="sch-name" class="input" type="text" placeholder="Routine name (e.g. Night OLED Dim)" style="flex:1;min-width:160px;">
+          <input id="sch-time" class="input" type="time" value="23:00" style="width:120px;">
+          <select id="sch-action" class="input" style="width:170px;">
+            <option value="dim">Dim Tablet OLED</option>
+            <option value="lock">Lock Windows PC</option>
+            <option value="page">Switch Tablet Page</option>
+            <option value="button">Trigger a Deck Button</option>
+          </select>
+          <select id="sch-target" class="input" style="width:160px;display:none;"></select>
+          <button id="sch-add" class="btn btn-primary" type="button">+ Add Routine</button>
+        </div>
+        <div id="sch-list" style="max-height:260px;overflow-y:auto;"></div>
       </div>
     </div>
   </div>
