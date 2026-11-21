@@ -1693,34 +1693,51 @@
   $('btn-pair').onclick = async () => {
     $('modal-pair').style.display = 'flex';
     const net = await api('GET', '/api/network');
-    $('qr-container').innerHTML = net.qrSvg || '';
-    $('btn-qr-deck').classList.add('btn-primary');
-    $('btn-qr-download').classList.remove('btn-primary');
-    $('btn-qr-deck').onclick = () => {
-      $('qr-container').innerHTML = net.qrSvg || '';
-      $('btn-qr-deck').classList.add('btn-primary');
-      $('btn-qr-download').classList.remove('btn-primary');
-    };
-    $('btn-qr-download').onclick = () => {
-      $('qr-container').innerHTML = net.downloadQrSvg || net.qrSvg || '';
-      $('btn-qr-download').classList.add('btn-primary');
-      $('btn-qr-deck').classList.remove('btn-primary');
-    };
-    $('pair-port').textContent = net.port || 8420;
     const urls = net.lanAddresses && net.lanAddresses.length
       ? net.lanAddresses
-      : [{ interface: 'Current', url: window.location.origin }];
+      : [{ interface: 'Current', url: window.location.origin, ip: '', qrSvg: net.qrSvg, downloadQrSvg: net.downloadQrSvg }];
+    let activeIdx = 0;
+    let qrMode = 'deck';
+
+    const renderPairQr = () => {
+      const cur = urls[activeIdx] || urls[0];
+      $('qr-container').innerHTML = qrMode === 'download'
+        ? (cur.downloadQrSvg || net.downloadQrSvg || net.qrSvg || '')
+        : (cur.qrSvg || net.qrSvg || '');
+      $('btn-qr-deck').classList.toggle('btn-primary', qrMode === 'deck');
+      $('btn-qr-download').classList.toggle('btn-primary', qrMode === 'download');
+      const shortIp = cur.ip && cur.ip.includes('.') ? '.' + cur.ip.split('.').pop() : '';
+      $('pair-quick-code').innerHTML =
+        `<strong>PC:</strong> ${escapeHtml(net.hostname || 'PC')} · <strong>URL:</strong> <code>${escapeHtml(cur.url)}</code>` +
+        (shortIp ? ` · <strong>App Quick-Code:</strong> <code>${escapeHtml(shortIp)}</code>` : '');
+      $('lan-urls').querySelectorAll('.lan-pill').forEach((el, idx) => {
+        el.classList.toggle('is-active', idx === activeIdx);
+      });
+    };
+
+    $('btn-qr-deck').onclick = () => { qrMode = 'deck'; renderPairQr(); };
+    $('btn-qr-download').onclick = () => { qrMode = 'download'; renderPairQr(); };
+    $('pair-port').textContent = net.port || 8420;
     $('lan-urls').innerHTML = urls
       .map(
-        (u) => `<div class="lan-pill"><span><strong>${escapeHtml(u.interface)}:</strong> ${escapeHtml(u.url)}</span><button class="btn-mini" type="button" data-copy="${escapeHtml(u.url)}">Copy</button></div>`
+        (u, idx) => `<div class="lan-pill${idx === 0 ? ' is-active' : ''}" data-idx="${idx}" style="cursor:pointer;"><span><strong>${escapeHtml(u.interface)}:</strong> ${escapeHtml(u.url)}</span><button class="btn-mini" type="button" data-copy="${escapeHtml(u.url)}">Copy</button></div>`
       )
       .join('');
+    $('lan-urls').querySelectorAll('.lan-pill').forEach((row) => {
+      row.onclick = (e) => {
+        if (e.target && e.target.getAttribute('data-copy')) return;
+        activeIdx = parseInt(row.getAttribute('data-idx'), 10) || 0;
+        renderPairQr();
+      };
+    });
     $('lan-urls').querySelectorAll('[data-copy]').forEach((b) => {
       b.onclick = () => {
         navigator.clipboard.writeText(b.getAttribute('data-copy'));
         showToast('Copied URL!');
       };
     });
+    renderPairQr();
+
     $('net-diag-box').style.display = 'none';
     $('btn-net-diag').onclick = async () => {
       const box = $('net-diag-box');
@@ -1732,6 +1749,16 @@
         <strong>Adapters (${(d.lanAddresses || []).length}):</strong> ${(d.lanAddresses || []).map((a) => escapeHtml(a.url)).join(', ') || 'None'}<br>
         <strong>Tips:</strong> ${(d.tips || []).map(escapeHtml).join(' ')}
       `;
+    };
+    $('btn-fix-firewall').onclick = async () => {
+      const box = $('net-diag-box');
+      box.style.display = 'block';
+      box.innerHTML = 'Requesting Windows Firewall rule for TCP 8420 &amp; UDP 8421...';
+      const r = await api('POST', '/api/network/fix-firewall', {});
+      box.innerHTML = r.ok
+        ? '<strong style="color:#34d399;">Firewall rule applied!</strong> Your phone/tablet can now connect over Wi-Fi.'
+        : `<strong>Firewall check:</strong> ${escapeHtml(r.message || r.error || 'Could not apply automatically')}`;
+      refreshWifiBadge();
     };
   };
 
@@ -2167,6 +2194,24 @@
     };
   }
 
+  async function refreshWifiBadge() {
+    const pill = $('btn-wifi-status');
+    if (!pill) return;
+    try {
+      const d = await api('GET', '/api/network/diagnose');
+      const primary = (d.lanAddresses && d.lanAddresses[0]) || null;
+      const shortIp = primary && primary.ip && primary.ip.includes('.') ? '.' + primary.ip.split('.').pop() : '';
+      if (d.firewallOk === false) {
+        pill.classList.add('is-warn');
+        pill.textContent = `Firewall Blocked${shortIp ? ' · ' + shortIp : ''}`;
+      } else {
+        pill.classList.remove('is-warn');
+        pill.textContent = primary ? `Wi-Fi Ready · ${shortIp || primary.ip}` : 'Wi-Fi Ready';
+      }
+      pill.onclick = () => $('btn-pair').click();
+    } catch {}
+  }
+
   async function init() {
     const [deck, tplData, stateData] = await Promise.all([
       api('GET', '/api/deck?editor=1'),
@@ -2188,6 +2233,7 @@
 
     renderAll();
     connectWS();
+    refreshWifiBadge();
     try {
       if (new URLSearchParams(window.location.search).get('pair') === '1') {
         $('btn-pair').click();

@@ -354,6 +354,19 @@ async function runTests() {
 
     console.log('  [PASS] Windows app picker, custom icons, soundboard, dials, OBS inputs, folders, page export/import, schedules, and Wi-Fi diag');
 
+    // Health + Network QR + Fix Firewall checks
+    const health2 = await requestJson(baseUrl, 'GET', '/api/health');
+    assert.strictEqual(typeof health2.body.hostname, 'string');
+    const net2 = await requestJson(baseUrl, 'GET', '/api/network');
+    assert.strictEqual(typeof net2.body.hostname, 'string');
+    if (Array.isArray(net2.body.lanAddresses) && net2.body.lanAddresses.length > 0) {
+      assert.strictEqual(net2.body.lanAddresses[0].qrSvg.includes('<svg'), true);
+      assert.strictEqual(net2.body.lanAddresses[0].downloadQrSvg.includes('<svg'), true);
+    }
+    const fwFix = await requestJson(baseUrl, 'POST', '/api/network/fix-firewall', {});
+    assert.strictEqual(fwFix.status, 200);
+    assert.strictEqual(typeof fwFix.body.ok, 'boolean');
+
     // UDP LAN Auto-Discovery check (send directly to loopback DISCOVERY_PORT if bound)
     if (app.discovery && app.discovery.active) {
       const discOk = await new Promise((resolve) => {

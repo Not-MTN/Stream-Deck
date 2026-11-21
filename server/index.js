@@ -3,6 +3,7 @@
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -481,6 +482,7 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
         if (req.method === 'GET' && pathname === '/api/health') {
           return sendJson(res, 200, {
             ok: true,
+            hostname: os.hostname(),
             platform: process.platform,
             uptimeSec: Math.floor(process.uptime()),
           });
@@ -489,17 +491,26 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
         if (req.method === 'GET' && pathname === '/api/network') {
           const addr = server.address();
           const activePort = (addr && addr.port) || PORT;
-          const lanAddresses = getLanAddresses(activePort);
+          const lanAddresses = getLanAddresses(activePort).map((iface) => ({
+            ...iface,
+            qrSvg: generateQRSvg(iface.url, { margin: 2, dark: '#0f172a', light: '#ffffff' }),
+            downloadQrSvg: generateQRSvg(`${iface.url}/download`, { margin: 2, dark: '#0f172a', light: '#ffffff' }),
+          }));
           const hostHeader = req.headers.host;
           const primaryUrl = lanAddresses.length
             ? lanAddresses[0].url
             : hostHeader
             ? `http://${hostHeader}`
             : `http://localhost:${activePort}`;
-          const qrSvg = generateQRSvg(primaryUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
+          const qrSvg = lanAddresses.length
+            ? lanAddresses[0].qrSvg
+            : generateQRSvg(primaryUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
           const downloadUrl = `${primaryUrl}/download`;
-          const downloadQrSvg = generateQRSvg(downloadUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
+          const downloadQrSvg = lanAddresses.length
+            ? lanAddresses[0].downloadQrSvg
+            : generateQRSvg(downloadUrl, { margin: 2, dark: '#0f172a', light: '#ffffff' });
           return sendJson(res, 200, {
+            hostname: os.hostname(),
             port: activePort,
             lanAddresses,
             primaryUrl,
@@ -651,6 +662,15 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           if (lanAddresses.length > 1) tips.push('Multiple network adapters detected — try every URL listed above on your phone/tablet.');
           tips.push('Ensure your phone/tablet is on the exact same Wi-Fi (not cellular/mobile data) and router AP/Client Isolation is OFF.');
           return sendJson(res, 200, { ok: true, port: activePort, lanAddresses, firewallOk, firewallDetail, tips });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/network/fix-firewall') {
+          if (process.platform !== 'win32') {
+            return sendJson(res, 200, { ok: true, simulated: true, message: 'Firewall helper runs on Windows hosts' });
+          }
+          const batPath = path.resolve(__dirname, '..', 'open-firewall.bat');
+          const r = await bridge.runShell(`Start-Process -Wait -FilePath '${batPath}' -ArgumentList '--nopause' -Verb RunAs`, 'powershell');
+          return sendJson(res, 200, { ok: Boolean(r && r.ok), message: r && r.ok ? 'Firewall rules updated!' : (r && r.error) || 'Cancelled' });
         }
 
         if (req.method === 'GET' && pathname === '/api/live-fetch') {

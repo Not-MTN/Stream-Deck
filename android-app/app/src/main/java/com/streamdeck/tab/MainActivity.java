@@ -100,6 +100,11 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                if (failingUrl != null && failingUrl.contains("127.0.0.1")) {
+                    // USB cable unplugged — silently fall back to saved Wi-Fi / LAN discovery!
+                    resolveAndLoad(null);
+                    return;
+                }
                 showConnectionSetup("Could not reach " + failingUrl + " (" + description + ")");
             }
         });
@@ -217,9 +222,10 @@ public class MainActivity extends Activity {
             public void run() {
                 String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
                         "<style>body{background:#000;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;}" +
-                        ".card{padding:24px;border:1px solid #1e293b;border-radius:14px;background:#0a0d12;max-width:340px;}" +
-                        "h3{margin:0 0 8px 0;font-size:17px;}p{margin:0;font-size:13px;color:#94a3b8;}</style></head><body>" +
-                        "<div class='card'><h3>Stream Deck</h3><p>" + statusText + "</p></div></body></html>";
+                        ".card{padding:26px 24px;border:1px solid #1e293b;border-radius:18px;background:linear-gradient(180deg,#0e1420,#080b10);max-width:340px;width:90%;}" +
+                        ".dot{width:12px;height:12px;border-radius:50%;background:#10b981;margin:0 auto 12px;box-shadow:0 0 12px #10b981;}" +
+                        "h3{margin:0 0 8px 0;font-size:18px;letter-spacing:0.3px;}p{margin:0;font-size:13px;color:#94a3b8;}</style></head><body>" +
+                        "<div class='card'><div class='dot'></div><h3>Stream Deck</h3><p>" + statusText + "</p></div></body></html>";
                 webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
             }
         });
@@ -429,9 +435,29 @@ public class MainActivity extends Activity {
             socket.receive(resp);
             String raw = new String(resp.getData(), 0, resp.getLength(), "UTF-8");
             JSONObject obj = new JSONObject(raw);
-            String url = obj.optString("primaryUrl", "");
-            if (!url.isEmpty() && !url.endsWith("/")) url += "/";
-            return url;
+            int port = obj.optInt("port", DEFAULT_PORT);
+            List<String> candidates = new ArrayList<String>();
+            if (resp.getAddress() != null) {
+                String senderIp = resp.getAddress().getHostAddress();
+                if (senderIp != null && !senderIp.isEmpty()) {
+                    candidates.add("http://" + senderIp + ":" + port + "/");
+                }
+            }
+            String pUrl = obj.optString("primaryUrl", "");
+            if (!pUrl.isEmpty()) candidates.add(pUrl.endsWith("/") ? pUrl : pUrl + "/");
+            JSONArray urlsArr = obj.optJSONArray("urls");
+            if (urlsArr != null) {
+                for (int i = 0; i < urlsArr.length(); i++) {
+                    String u = urlsArr.optString(i, "");
+                    if (!u.isEmpty()) candidates.add(u.endsWith("/") ? u : u + "/");
+                }
+            }
+            for (String cand : candidates) {
+                if (isUrlReachable(cand, 400)) {
+                    return cand;
+                }
+            }
+            return candidates.isEmpty() ? null : candidates.get(0);
         } catch (Exception e) {
             return null;
         } finally {
@@ -507,32 +533,62 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
 
         List<String> myIps = getLocalIpv4Addresses();
+        String myIp = myIps.isEmpty() ? "" : myIps.get(0);
+        String prefixHint = "";
+        if (!myIp.isEmpty() && myIp.lastIndexOf('.') > 0) {
+            prefixHint = " · Quick tip: type just the last number (e.g. <b>8</b> for " + myIp.substring(0, myIp.lastIndexOf('.') + 1) + "8)";
+        }
         String myIpHint = myIps.isEmpty()
-                ? "No Wi-Fi/hotspot IP detected (connect to the same Wi-Fi as your PC)."
-                : "This device's IP: <b>" + myIps.get(0) + "</b> (PC must be on same Wi-Fi)";
+                ? "No Wi-Fi IP detected — connect your phone/tablet to the same Wi-Fi as your PC."
+                : "Your device IP: <b>" + myIp + "</b>" + prefixHint;
 
         String safeErr = errMsg == null ? "" : errMsg.replace("<", "&lt;").replace(">", "&gt;");
         String safeSaved = saved.replace("\"", "&quot;");
         String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
                 "<style>body{background:#000;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:12px;}" +
-                ".box{width:380px;max-width:100%;padding:20px;border:1px solid #1e293b;border-radius:14px;background:#0a0d12;}" +
-                "h2{margin:0 0 8px 0;font-size:18px;}p{font-size:13px;color:#94a3b8;margin:4px 0 8px;}" +
-                ".ip{font-size:12px;color:#60a5fa;margin-bottom:10px;}" +
-                "input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#000;color:#fff;font-size:14px;margin:8px 0;}" +
-                "button{width:100%;padding:11px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;margin-top:6px;}" +
+                ".box{width:400px;max-width:100%;padding:20px;border:1px solid #1e293b;border-radius:18px;background:linear-gradient(180deg,#0e1420,#080b10);}" +
+                "h2{margin:0 0 6px 0;font-size:19px;}p{font-size:13px;color:#94a3b8;margin:4px 0 8px;}" +
+                ".ip{font-size:12px;color:#60a5fa;margin-bottom:10px;line-height:1.4;}" +
+                "input{width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:1px solid #334155;background:#020408;color:#fff;font-size:14px;margin:6px 0;}" +
+                "button{width:100%;padding:11px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;margin-top:6px;}" +
                 ".sec{background:#1e293b;}.grn{background:#059669;}.pcs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}" +
-                ".pc{width:auto;padding:6px 10px;background:#172554;border:1px solid #3b82f6;font-size:12px;margin-top:0;}" +
-                ".err{color:#f87171;font-size:12px;margin-top:6px;}</style></head><body>" +
+                ".pc{width:auto;padding:7px 11px;background:#0f2942;border:1px solid #3b82f6;font-size:12px;margin-top:0;border-radius:8px;}" +
+                ".found{margin:8px 0;font-size:12px;color:#34d399;}" +
+                ".err{color:#f87171;font-size:12px;margin-top:8px;}</style></head><body>" +
                 "<div class='box'><h2>Connect Stream Deck</h2>" +
-                "<p>Enter your PC's IP address (e.g. <b>192.168.1.8</b>) or tap Scan Wi-Fi:</p>" +
+                "<p>Tap a discovered PC below, type your PC's IP (e.g. <b>192.168.1.8</b> or just <b>8</b>), or connect via USB:</p>" +
                 "<div class='ip'>" + myIpHint + "</div>" +
+                "<div id='found-pcs' class='pcs'></div>" +
                 (savedHtml.length() > 0 ? "<div class='pcs'>" + savedHtml.toString() + "</div>" : "") +
-                "<input id='u' type='text' value=\"" + safeSaved + "\" placeholder='192.168.1.8 or http://192.168.1.8:8420/'>" +
+                "<input id='u' type='text' value=\"" + safeSaved + "\" placeholder='192.168.1.8 or just last number (e.g. 8)'>" +
                 "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect to PC</button>" +
                 "<button class='grn' id='scanBtn' onclick=\"this.textContent='Scanning Wi-Fi...';AndroidBridge.scanSubnet()\">Scan Wi-Fi Network for PC</button>" +
                 "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Retry USB / Auto-Discover</button>" +
                 "<div class='err'>" + safeErr + "</div></div></body></html>";
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+        autoPopulateFoundPcs();
+    }
+
+    private void autoPopulateFoundPcs() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String found = discoverPcUrlOnLan();
+                if (found != null && !found.isEmpty()) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            String safe = found.replace("'", "");
+                            String label = safe.replace("http://", "").replace("/", "");
+                            String js = "var el=document.getElementById('found-pcs');if(el){el.innerHTML=\"<button class='pc' style='background:#064e3b;border-color:#10b981;' onclick=\\\"AndroidBridge.switchPc('" + safe + "')\\\">Found: " + label + "</button>\";}";
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                                webView.evaluateJavascript(js, null);
+                            }
+                        }
+                    });
+                }
+            }
+        }).start();
     }
 
     public class AndroidBridge {
@@ -586,6 +642,15 @@ public class MainActivity extends Activity {
                 public void run() {
                     String clean = url == null ? "" : url.trim();
                     if (clean.isEmpty()) return;
+                    // Short-IP helper: if user typed ".8" or "8", expand using device's Wi-Fi subnet!
+                    if (clean.matches("^\\.?\\d{1,3}$")) {
+                        String oct = clean.replace(".", "");
+                        List<String> myIps = getLocalIpv4Addresses();
+                        if (!myIps.isEmpty() && myIps.get(0).lastIndexOf('.') > 0) {
+                            String prefix = myIps.get(0).substring(0, myIps.get(0).lastIndexOf('.') + 1);
+                            clean = prefix + oct;
+                        }
+                    }
                     if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
                         clean = "http://" + clean;
                     }

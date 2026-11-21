@@ -20,6 +20,7 @@
       </div>
 
       <div class="topbar-actions">
+        <button class="btn wifi-pill" id="btn-wifi-status" type="button" title="Wi-Fi Quick-Connect &amp; Firewall">Checking Wi-Fi...</button>
         <button class="btn btn-primary" id="btn-tablet-remote" type="button">Launch on Tablet (USB/Wi-Fi)</button>
         <button class="btn" id="btn-open-builder" type="button" style="background:#059669;border-color:#10b981;color:#fff;">+ Add Button &amp; Guide</button>
         <button class="btn" id="btn-schedules" type="button">Schedules</button>
@@ -287,11 +288,13 @@
           </div>
         </div>
         <div class="pair-info">
-          <p>Make sure your Samsung Tab S2 and Windows PC are on the <strong>same Wi-Fi network</strong>, then scan the QR code or open this URL in Chrome / Samsung Internet:</p>
+          <div id="pair-quick-code" class="pair-quick-box">Loading Quick-Connect IP...</div>
+          <p>Make sure your phone/tablet and PC are on the <strong>same Wi-Fi</strong>, scan the QR code, or click an adapter below to switch QR:</p>
           <div id="lan-urls" class="lan-urls"></div>
-          <div class="row-gap" style="margin-bottom:8px;">
-            <a class="btn-mini" href="/download" target="_blank">Open Tablet Download Portal (/download) ↗</a>
-            <button class="btn-mini btn-primary" id="btn-net-diag" type="button">Run Wi-Fi Diagnostic</button>
+          <div class="row-gap" style="margin-bottom:8px;flex-wrap:wrap;">
+            <a class="btn-mini" href="/download" target="_blank">Open Download Portal ↗</a>
+            <button class="btn-mini btn-primary" id="btn-net-diag" type="button">Wi-Fi Diagnostic</button>
+            <button class="btn-mini" id="btn-fix-firewall" type="button" style="background:#059669;border-color:#10b981;color:#fff;">1-Click Fix Firewall</button>
           </div>
           <div id="net-diag-box" class="pair-tips" style="display:none;margin-bottom:8px;"></div>
           <div class="pair-tips">

@@ -36,6 +36,7 @@
   var elConnLabel = document.getElementById('conn-label');
   var elPcStats = document.getElementById('pc-stats');
   var elVolWrap = document.getElementById('volume-wrap');
+  var elQuickMic = document.getElementById('btn-quick-mic');
   var elQuickMute = document.getElementById('btn-quick-mute');
   var elQuickVol = document.getElementById('quick-vol');
   var elQuickVolVal = document.getElementById('quick-vol-val');
@@ -529,6 +530,14 @@
           }
           var dialVal = typeof state.dialValues[btn.id] === 'number' ? state.dialValues[btn.id] : (btn.config && btn.config.mode === 'pc_volume' ? state.volume : 50);
           var dialUnit = (btn.config && btn.config.unit !== undefined) ? btn.config.unit : '%';
+          var dialOffset = (150.8 * (1 - Math.max(0, Math.min(100, dialVal)) / 100)).toFixed(1);
+          var timerPct = 0;
+          if (btn.type === 'timer') {
+            var tm = ensureTimerState(btn);
+            if (tm.mode !== 'stopwatch' && tm.initial > 0) {
+              timerPct = Math.round((tm.remaining / tm.initial) * 100);
+            }
+          }
 
           html +=
             '<button class="deck-tile" type="button" data-btn-id="' + escapeHtml(btn.id) + '" style="border-color:' + borderCol + ';">' +
@@ -537,7 +546,11 @@
             (v.badge ? '<span class="tile-badge ' + v.badgeClass + '">' + escapeHtml(v.badge) + '</span>' : '') +
             (hasHold ? '<span class="tile-hold-dot" title="Hold for secondary action"></span>' : '') +
             (isDial
-              ? '<div class="dial-ring" style="border-color:' + escapeHtml(v.color) + ';" data-dyn-val="' + escapeHtml(btn.id) + '">' + dialVal + escapeHtml(dialUnit) + '</div>' +
+              ? '<div class="dial-wrap">' +
+                  '<svg class="dial-svg" viewBox="0 0 60 60"><circle cx="30" cy="30" r="24" fill="none" stroke="#1e293b" stroke-width="5"></circle>' +
+                  '<circle data-dial-arc="' + escapeHtml(btn.id) + '" cx="30" cy="30" r="24" fill="none" stroke="' + escapeHtml(v.color) + '" stroke-width="5" stroke-linecap="round" stroke-dasharray="150.8" stroke-dashoffset="' + dialOffset + '"></circle></svg>' +
+                  '<span class="dial-val-txt" data-dyn-val="' + escapeHtml(btn.id) + '">' + dialVal + escapeHtml(dialUnit) + '</span>' +
+                '</div>' +
                 '<div class="dial-btns"><span class="dial-step-btn" data-dial-btn="' + escapeHtml(btn.id) + '" data-dial-dir="ccw">-</span><span class="dial-step-btn" data-dial-btn="' + escapeHtml(btn.id) + '" data-dial-dir="cw">+</span></div>'
               : (isAppSlider
                 ? '<div class="tile-value" data-dyn-val="' + escapeHtml(btn.id) + '">' + sliderVal + '%</div>' +
@@ -547,6 +560,7 @@
                     (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')
                   : iconHtml + (v.subText ? '<div class="tile-sub" data-dyn-sub="' + escapeHtml(btn.id) + '">' + escapeHtml(v.subText) + '</div>' : '')))) +
             '<div class="tile-label">' + escapeHtml(v.label) + '</div>' +
+            (btn.type === 'timer' && timerPct > 0 ? '<div class="tile-progress" data-dyn-prog="' + escapeHtml(btn.id) + '" style="width:' + timerPct + '%;background-color:' + escapeHtml(v.color) + ';"></div>' : '') +
             '</button>';
         } else {
           html += '<div class="deck-tile is-empty"></div>';
@@ -830,8 +844,10 @@
     else if (dir === 'ccw') cur = Math.max(0, cur - step);
     state.dialValues[btnId] = cur;
     var valEl = document.querySelector('[data-dyn-val="' + btnId + '"]');
+    var arcEl = document.querySelector('[data-dial-arc="' + btnId + '"]');
     var unit = (btn.config && btn.config.unit !== undefined) ? btn.config.unit : '%';
     if (valEl) valEl.textContent = cur + unit;
+    if (arcEl) arcEl.setAttribute('stroke-dashoffset', (150.8 * (1 - cur / 100)).toFixed(1));
     var settings = (state.deck && state.deck.settings) || {};
     if (settings.hapticFeedback && navigator.vibrate) {
       try { navigator.vibrate(10); } catch (e) {}
@@ -990,6 +1006,10 @@
     elQuickVolVal.textContent = state.volume + '%';
     elQuickMute.className = state.muted ? 'icon-btn is-active' : 'icon-btn';
     elQuickMute.textContent = state.muted ? 'Muted' : 'Mute';
+    if (elQuickMic) {
+      elQuickMic.className = state.micMuted ? 'icon-btn is-active' : 'icon-btn';
+      elQuickMic.textContent = state.micMuted ? 'Mic Off' : 'Mic';
+    }
 
     var surface = getActiveSurface();
     if (!surface || !surface.buttons) return;
@@ -1025,6 +1045,10 @@
       } else if (btn.type === 'timer' && valEl) {
         var t = ensureTimerState(btn);
         valEl.textContent = formatTimeMMSS(t.mode === 'stopwatch' ? t.elapsed : t.remaining);
+        var progEl = document.querySelector('[data-dyn-prog="' + btn.id + '"]');
+        if (progEl && t.mode !== 'stopwatch' && t.initial > 0) {
+          progEl.style.width = Math.round((t.remaining / t.initial) * 100) + '%';
+        }
       }
     }
     if (state.dimmed) {
@@ -1220,7 +1244,18 @@
     });
   }
 
-  // Quick volume & controls
+  // Quick volume & mic controls
+  if (elQuickMic) {
+    elQuickMic.onclick = function () {
+      if (state.wsConnected && state.ws && state.ws.readyState === 1) {
+        state.ws.send(JSON.stringify({ type: 'action', actionType: 'mic_mute', config: {} }));
+      } else {
+        xhrJson('POST', '/api/trigger', { action: { type: 'mic_mute', config: {} } }, function (_, r) {
+          handleActionResult(r);
+        });
+      }
+    };
+  }
   elQuickMute.onclick = function () {
     if (state.wsConnected && state.ws && state.ws.readyState === 1) {
       state.ws.send(JSON.stringify({ type: 'mute_toggle' }));

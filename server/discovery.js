@@ -1,6 +1,7 @@
 'use strict';
 
 const dgram = require('dgram');
+const os = require('os');
 const { getLanAddresses } = require('./stats');
 
 const DISCOVERY_PORT = 8421;
@@ -50,6 +51,7 @@ class DiscoveryResponder {
     const lan = getLanAddresses(this.httpPort);
     return {
       service: 'stream-deck',
+      hostname: os.hostname(),
       port: this.httpPort,
       primaryUrl: lan.length ? lan[0].url : `http://127.0.0.1:${this.httpPort}`,
       urls: lan.map((l) => l.url),
