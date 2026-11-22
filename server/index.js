@@ -844,6 +844,11 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           return sendJson(res, 200, status);
         }
 
+        if (req.method === 'POST' && pathname === '/api/adb/restart') {
+          const result = await adb.restartServer();
+          return sendJson(res, 200, result);
+        }
+
         if (req.method === 'POST' && pathname === '/api/adb/reverse') {
           const body = await readJsonBody(req);
           const addr = server.address();

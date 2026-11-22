@@ -1967,6 +1967,9 @@
     $('adb-avail-status').textContent = `ADB ready · ${data.devices.length} device(s)`;
     if (!data.devices.length) {
       sel.innerHTML = '<option value="">No tablet detected (plug USB or connect Wi-Fi ADB)</option>';
+      if (data.diagnostic && $('adb-result-box')) {
+        $('adb-result-box').innerHTML = `<strong>USB Diagnostic:</strong> ${escapeHtml(data.diagnostic)}`;
+      }
     } else {
       sel.innerHTML = data.devices
         .map(
@@ -1983,6 +1986,14 @@
   };
 
   $('btn-adb-refresh').onclick = refreshAdbDevices;
+  if ($('btn-adb-restart')) {
+    $('btn-adb-restart').onclick = async () => {
+      $('adb-result-box').innerHTML = 'Restarting ADB daemon...';
+      const res = await api('POST', '/api/adb/restart', {});
+      $('adb-result-box').innerHTML = `<strong>ADB Reset:</strong> ${escapeHtml(res.message || res.diagnostic || '')}`;
+      await refreshAdbDevices();
+    };
+  }
 
   $('btn-adb-reverse').onclick = async () => {
     const serial = $('adb-device-select').value;

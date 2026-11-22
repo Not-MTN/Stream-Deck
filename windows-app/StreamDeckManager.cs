@@ -122,7 +122,14 @@ namespace StreamDeckManager
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
             };
-            btnRestart.Click += (s, e) => { StopNodeServer(); StartNodeServer(); };
+            btnRestart.Click += async (s, e) =>
+            {
+                StopNodeServer();
+                await Task.Delay(350);
+                StartNodeServer();
+                await Task.Delay(500);
+                await RefreshDevicesAsync();
+            };
             Controls.Add(btnRestart);
 
             var btnTray = new Button
@@ -143,7 +150,7 @@ namespace StreamDeckManager
             cmbDevices = new ComboBox
             {
                 Location = new Point(18, 146),
-                Size = new Size(390, 26),
+                Size = new Size(310, 26),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = Color.FromArgb(11, 14, 20),
                 ForeColor = Color.White
@@ -153,14 +160,31 @@ namespace StreamDeckManager
             var btnRefresh = new Button
             {
                 Text = "Refresh",
-                Location = new Point(418, 145),
-                Size = new Size(110, 27),
+                Location = new Point(334, 145),
+                Size = new Size(92, 27),
                 BackColor = Color.FromArgb(30, 41, 59),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat
             };
             btnRefresh.Click += async (s, e) => await RefreshDevicesAsync();
             Controls.Add(btnRefresh);
+
+            var btnResetAdb = new Button
+            {
+                Text = "Reset ADB",
+                Location = new Point(432, 145),
+                Size = new Size(96, 27),
+                BackColor = Color.FromArgb(51, 65, 85),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnResetAdb.Click += async (s, e) =>
+            {
+                AppendLog("Restarting ADB daemon (kill-server + start-server)...");
+                await PostAdb("/api/adb/restart", "{}");
+                await RefreshDevicesAsync();
+            };
+            Controls.Add(btnResetAdb);
 
             var btnUsbTunnel = new Button
             {
@@ -566,6 +590,14 @@ namespace StreamDeckManager
                         if (urls.Count > 0)
                         {
                             lblStatus.Text = "Wi-Fi URLs: " + string.Join("  |  ", urls.ToArray());
+                            if (txtWifiIp.Text == "192.168.1.50")
+                            {
+                                string firstHost = urls[0].Replace("http://", "");
+                                int colon = firstHost.IndexOf(':');
+                                if (colon > 0) firstHost = firstHost.Substring(0, colon);
+                                int dot = firstHost.LastIndexOf('.');
+                                if (dot > 0) txtWifiIp.Text = firstHost.Substring(0, dot + 1);
+                            }
                         }
                     }
                     catch { }
@@ -575,22 +607,37 @@ namespace StreamDeckManager
                     cmbDevices.Items.Clear();
                     int pos = 0;
                     int restoreIdx = 0;
+                    bool hasUnauthorized = false;
                     while ((pos = json.IndexOf("\"serial\":\"", pos, StringComparison.Ordinal)) != -1)
                     {
+                        int objStart = json.LastIndexOf('{', pos);
+                        int objEnd = json.IndexOf('}', pos);
+                        string objSlice = (objStart >= 0 && objEnd > objStart) ? json.Substring(objStart, objEnd - objStart + 1) : "";
                         pos += 10;
                         int end = json.IndexOf("\"", pos, StringComparison.Ordinal);
                         if (end == -1) break;
                         string serial = json.Substring(pos, end - pos);
+                        string status = ExtractJsonField(objSlice, "status");
+                        string model = ExtractJsonField(objSlice, "model");
+                        string transport = ExtractJsonField(objSlice, "transport");
+                        if (string.IsNullOrEmpty(model)) model = "Android Tablet";
+                        string tag = string.IsNullOrEmpty(transport) ? "" : " [" + transport.ToUpper() + "]";
+                        string stTag = (!string.IsNullOrEmpty(status) && status != "device") ? " (" + status.ToUpper() + ")" : "";
+                        if (status == "unauthorized") hasUnauthorized = true;
                         if (!string.IsNullOrEmpty(prevSerial) && serial == prevSerial)
                         {
                             restoreIdx = cmbDevices.Items.Count;
                         }
-                        cmbDevices.Items.Add(serial + " | Android Tablet");
+                        cmbDevices.Items.Add(serial + " | " + model + tag + stTag);
                     }
                     if (cmbDevices.Items.Count > 0)
                     {
                         cmbDevices.SelectedIndex = restoreIdx;
                         AppendLog("Tablet detected! (" + cmbDevices.Items.Count + " device(s))");
+                        if (hasUnauthorized)
+                        {
+                            AppendLog("ACTION REQUIRED: Look at your tablet screen and tap 'Allow USB debugging' (check Always allow).");
+                        }
                     }
                     else
                     {
@@ -604,7 +651,7 @@ namespace StreamDeckManager
                             if (!string.IsNullOrEmpty(diag))
                                 AppendLog("USB Diagnostic: " + diag);
                             else
-                                AppendLog("No USB tablet detected yet. Check: 1) Data USB cable, 2) Tablet notification -> File Transfer (MTP), 3) Samsung USB Driver, or open the Wi-Fi URL above in tablet Chrome.");
+                                AppendLog("No USB tablet detected yet. Check: 1) Data USB cable, 2) Tablet notification -> File Transfer (MTP) or PTP, 3) Samsung USB Driver, or open the Wi-Fi URL above in tablet Chrome.");
                         }
                     }
                 }
@@ -617,12 +664,26 @@ namespace StreamDeckManager
 
         private static string ExtractJsonField(string json, string field)
         {
+            if (string.IsNullOrEmpty(json)) return "";
             string key = "\"" + field + "\":\"";
             int idx = json.IndexOf(key, StringComparison.Ordinal);
             if (idx == -1) return "";
             idx += key.Length;
-            int end = json.IndexOf("\"", idx, StringComparison.Ordinal);
-            return end > idx ? json.Substring(idx, end - idx).Replace("\\\"", "\"") : "";
+            var sb = new StringBuilder();
+            for (int i = idx; i < json.Length; i++)
+            {
+                char ch = json[i];
+                if (ch == '\\' && i + 1 < json.Length)
+                {
+                    char nxt = json[++i];
+                    if (nxt == 'n') sb.Append(' ');
+                    else sb.Append(nxt);
+                    continue;
+                }
+                if (ch == '"') break;
+                sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         private async Task<string> PostAdb(string path, string jsonBody)
