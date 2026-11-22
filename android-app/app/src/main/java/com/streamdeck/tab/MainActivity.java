@@ -16,6 +16,7 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -655,31 +656,36 @@ public class MainActivity extends Activity {
         String safeSaved = saved.replace("\"", "&quot;");
         String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
                 "<style>body{background:#000;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:12px;}" +
-                ".box{width:420px;max-width:100%;padding:20px;border:1px solid #1e293b;border-radius:20px;background:linear-gradient(180deg,#0f1623,#070a0f);}" +
-                "h2{margin:0 0 4px 0;font-size:20px;}p{font-size:13px;color:#94a3b8;margin:4px 0 10px;}" +
-                ".ip{font-size:12px;color:#60a5fa;margin-bottom:10px;line-height:1.4;background:#0a1220;border:1px solid #1e293b;padding:8px 10px;border-radius:10px;}" +
+                ".box{width:430px;max-width:100%;padding:18px;border:1px solid #1e293b;border-radius:20px;background:linear-gradient(180deg,#0f1623,#070a0f);}" +
+                "h2{margin:0 0 4px 0;font-size:20px;}p{font-size:12px;color:#94a3b8;margin:4px 0 10px;line-height:1.4;}" +
+                ".ip{font-size:12px;color:#60a5fa;margin-bottom:8px;line-height:1.4;background:#0a1220;border:1px solid #1e293b;padding:8px 10px;border-radius:10px;}" +
                 ".auto{font-size:11px;color:#34d399;margin-bottom:8px;}" +
                 ".sec-card{background:#090d16;border:1px solid #1e293b;border-radius:12px;padding:10px;margin-top:8px;}" +
                 ".lbl{font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:6px;letter-spacing:0.5px;}" +
                 "input{width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:1px solid #334155;background:#020408;color:#fff;font-size:14px;margin:4px 0;}" +
-                "button{width:100%;padding:12px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:14px;margin-top:6px;}" +
-                ".row{display:flex;gap:6px;}.row button{flex:1;font-size:12px;padding:10px 8px;}" +
+                "button{width:100%;padding:11px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:13px;margin-top:6px;}" +
+                ".row{display:flex;gap:6px;}.row button{flex:1;font-size:12px;padding:10px 6px;}" +
                 ".sec{background:#1e293b;}.grn{background:#059669;}.pur{background:#7c3aed;}.pcs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;}" +
                 ".pc{width:auto;padding:8px 12px;background:#0f2942;border:1px solid #3b82f6;font-size:12px;margin-top:0;border-radius:8px;}" +
                 ".err{color:#f87171;font-size:12px;margin-top:8px;line-height:1.4;}</style></head><body>" +
                 "<div class='box'><h2>Connect to Your PC</h2>" +
-                "<p>If Wi-Fi fails, click <b>Fix Wi-Fi Firewall</b> in PC Manager, or connect via <b>PC Hotspot</b> / <b>USB Tethering</b>.</p>" +
-                "<div class='auto'>● Auto-connecting in background whenever your PC responds...</div>" +
+                "<div class='auto'>● Searching automatically for USB, Wi-Fi &amp; Hotspot...</div>" +
                 "<div class='ip'>" + myIpHint + "</div>" +
                 "<div id='found-pcs' class='pcs'></div>" +
                 (savedHtml.length() > 0 ? "<div class='pcs'>" + savedHtml.toString() + "</div>" : "") +
-                "<button class='pur' onclick=\"AndroidBridge.startQrScan()\">1. Scan QR Code from PC Studio</button>" +
+                "<button class='pur' onclick=\"AndroidBridge.startQrScan()\">1. Scan QR Code (Wi-Fi or 4G Cloud Tunnel)</button>" +
                 "<button class='grn' id='scanBtn' onclick=\"this.textContent='Searching Wi-Fi...';AndroidBridge.scanSubnet()\">2. Auto-Find PC on Wi-Fi</button>" +
-                "<div class='sec-card'><div class='lbl'>3. Quick Connect (Last Number or IP)</div>" +
-                "<input id='u' type='text' value=\"" + safeSaved + "\" placeholder='Type last number (e.g. 8) or 192.168.1.8'>" +
+                "<div class='sec-card'><div class='lbl'>3. Quick Code, IP, or Cloud URL</div>" +
+                "<input id='u' type='text' value=\"" + safeSaved + "\" placeholder='Just last number (e.g. 8), IP, or https://...'>" +
                 "<button onclick=\"AndroidBridge.connectUrl(document.getElementById('u').value)\">Connect</button></div>" +
-                "<div class='row'><button class='sec' onclick=\"AndroidBridge.connectUrl('http://192.168.137.1:8420/')\">PC Hotspot</button>" +
-                "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">USB / Auto-Retry</button></div>" +
+                "<div class='sec-card'><div class='lbl'>4. Router Blocking Wi-Fi? (1-Tap Shortcuts)</div>" +
+                "<div class='row'>" +
+                "<button class='sec' onclick=\"AndroidBridge.connectUrl('http://192.168.137.1:8420/')\">PC Hotspot</button>" +
+                "<button class='sec' onclick=\"AndroidBridge.openTetheringSettings()\">USB Tethering</button>" +
+                "</div><div class='row'>" +
+                "<button class='sec' onclick=\"AndroidBridge.openWifiSettings()\">Switch Wi-Fi</button>" +
+                "<button class='sec' onclick=\"AndroidBridge.retryAuto()\">Retry USB / Auto</button>" +
+                "</div></div>" +
                 "<div class='err'>" + safeErr + "</div></div></body></html>";
         webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
         startSetupAutoConnectWatcher(session);
@@ -780,16 +786,58 @@ public class MainActivity extends Activity {
                     if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
                         clean = "http://" + clean;
                     }
-                    // Auto-append :8420 if the user only entered an IP/host like 192.168.1.8
-                    if (!clean.matches("^https?://[^/]+:\\d+.*")) {
-                        clean = clean.replaceAll("/+$", "") + ":" + DEFAULT_PORT + "/";
-                    } else if (!clean.endsWith("/")) {
+                    // Append :8420 only for http:// URLs without an explicit port (never break https:// tunnels or ?pin= query strings)
+                    if (clean.startsWith("http://") && !clean.matches("^http://[^/?]+:\\d+.*")) {
+                        int qIdx = clean.indexOf('?');
+                        if (qIdx != -1) {
+                            String base = clean.substring(0, qIdx).replaceAll("/+$", "");
+                            clean = base + ":" + DEFAULT_PORT + "/" + clean.substring(qIdx);
+                        } else {
+                            clean = clean.replaceAll("/+$", "") + ":" + DEFAULT_PORT + "/";
+                        }
+                    } else if (!clean.contains("?") && !clean.endsWith("/")) {
                         clean += "/";
                     }
                     onSetupScreen = false;
                     setupSessionId++;
-                    saveWifiUrlIfLan(clean);
+                    if (!clean.contains("?")) {
+                        saveWifiUrlIfLan(clean);
+                    } else {
+                        saveWifiUrlIfLan(clean.substring(0, clean.indexOf('?')));
+                    }
                     webView.loadUrl(clean);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openTetheringSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent();
+                        i.setClassName("com.android.settings", "com.android.settings.TetherSettings");
+                        startActivity(i);
+                    } catch (Exception e) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openWifiSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                    } catch (Exception ignored) {
+                    }
                 }
             });
         }

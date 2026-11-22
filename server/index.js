@@ -751,31 +751,33 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
 
         if (req.method === 'GET' && pathname === '/api/network/tunnel') {
           const st = tunnel.getStatus();
+          const curPin = (store.deck.settings && store.deck.settings.pin) || '';
+          const qrTarget = st.url && curPin ? `${st.url}/?pin=${encodeURIComponent(curPin)}` : st.url;
           return sendJson(res, 200, {
             ok: true,
             ...st,
-            pin: (store.deck.settings && store.deck.settings.pin) || '',
-            qrSvg: st.url ? generateQRSvg(st.url, { margin: 2, dark: '#0f172a', light: '#ffffff' }) : '',
+            pin: curPin,
+            qrSvg: qrTarget ? generateQRSvg(qrTarget, { margin: 2, dark: '#0f172a', light: '#ffffff' }) : '',
           });
         }
 
         if (req.method === 'POST' && pathname === '/api/network/tunnel/start') {
           const addr = server.address();
           const activePort = (addr && addr.port) || PORT;
-          let autoPinGenerated = false;
           if (!store.deck.settings.pin) {
             store.deck.settings.pin = String(1000 + Math.floor(Math.random() * 9000));
             store.save();
-            autoPinGenerated = true;
           }
           const resTunnel = await tunnel.start(activePort);
-          const qrSvg = resTunnel.url
-            ? generateQRSvg(resTunnel.url, { margin: 2, dark: '#0f172a', light: '#ffffff' })
+          const qrTarget = resTunnel.url && store.deck.settings.pin
+            ? `${resTunnel.url}/?pin=${encodeURIComponent(store.deck.settings.pin)}`
+            : resTunnel.url;
+          const qrSvg = qrTarget
+            ? generateQRSvg(qrTarget, { margin: 2, dark: '#0f172a', light: '#ffffff' })
             : '';
           return sendJson(res, 200, {
             ...resTunnel,
             pin: store.deck.settings.pin,
-            autoPinGenerated,
             qrSvg,
           });
         }

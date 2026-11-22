@@ -282,11 +282,37 @@ namespace StreamDeckManager
             };
             Controls.Add(btnHotspot);
 
+            var btnCloudTunnel = new Button
+            {
+                Text = "Cloud / 4G",
+                Location = new Point(208, 218),
+                Size = new Size(104, 28),
+                BackColor = Color.FromArgb(109, 40, 217),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat
+            };
+            btnCloudTunnel.FlatAppearance.BorderSize = 0;
+            btnCloudTunnel.Click += async (s, e) =>
+            {
+                AppendLog("Starting Cloud / 4G HTTPS Tunnel (works on any Wi-Fi or 4G)...");
+                string resJson = await PostAdb("/api/network/tunnel/start", "{}");
+                string tUrl = ExtractJsonField(resJson, "url");
+                string tPin = ExtractJsonField(resJson, "pin");
+                if (!string.IsNullOrEmpty(tUrl))
+                {
+                    try { Clipboard.SetText(tUrl); } catch { }
+                    AppendLog("READY! Tunnel URL copied: " + tUrl + (string.IsNullOrEmpty(tPin) ? "" : " | PIN: " + tPin));
+                    OpenEditorWindow("?pair=1");
+                }
+            };
+            Controls.Add(btnCloudTunnel);
+
             var btnInstallApk = new Button
             {
-                Text = "Install App on Tablet (USB)",
-                Location = new Point(210, 218),
-                Size = new Size(318, 28),
+                Text = "Install App (USB)",
+                Location = new Point(316, 218),
+                Size = new Size(212, 28),
                 BackColor = Color.FromArgb(30, 41, 59),
                 ForeColor = Color.FromArgb(147, 197, 253),
                 FlatStyle = FlatStyle.Flat
