@@ -57,13 +57,18 @@ if not exist "downloads" mkdir "downloads"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { Invoke-WebRequest -Uri 'https://github.com/Not-MTN/Stream-Deck/releases/latest/download/TabStreamDeck.apk' -OutFile 'downloads\TabStreamDeck.apk' } catch { Write-Host 'Will use Instant Web Deck if offline.' }"
 
 :check_firewall
-:: 4. Ensure Windows Firewall allows TCP 8420 and UDP 8421 on ANY profile
-netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (UDP 8421)" >nul 2>nul
-if %errorlevel% equ 0 (
+:: 4. Ensure Windows Firewall allows TCP 8420, UDP 8421, and current folder node.exe on ANY profile
+set "FW_OK=1"
+netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (TCP 8420)" >nul 2>nul || set "FW_OK=0"
+netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (UDP 8421)" >nul 2>nul || set "FW_OK=0"
+if exist "%~dp0tools\node\node.exe" (
+  netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (Node)" verbose 2>nul | findstr /I /C:"%~dp0tools\node\node.exe" >nul || set "FW_OK=0"
+)
+if "%FW_OK%"=="1" (
   echo [4/4] Firewall rules are ready.
   goto launch_app
 )
-echo [4/4] Opening Windows Firewall TCP 8420 and UDP 8421...
+echo [4/4] Opening Windows Firewall TCP 8420, UDP 8421, and Node.exe...
 call "%~dp0open-firewall.bat" --nopause
 
 :launch_app

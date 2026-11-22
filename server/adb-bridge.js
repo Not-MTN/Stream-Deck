@@ -121,6 +121,46 @@ class AdbBridge {
     return this.runner(this.adbPath, args, timeoutMs);
   }
 
+  async runWithRecovery(args, timeoutMs = 8000) {
+    let res = await this.run(args, timeoutMs);
+    const combined = `${res.stdout || ''}\n${res.stderr || ''}\n${res.error || ''}`;
+    if (!res.ok && /protocol fault|cannot connect to daemon|couldn't read status|connection reset/i.test(combined)) {
+      if (!this.hasCustomRunner) {
+        await this.run(['kill-server'], 4000);
+        await sleep(400);
+        await this.run(['start-server'], 6000);
+        await sleep(500);
+      }
+      res = await this.run(args, timeoutMs);
+    } else if (/daemon not running|starting now at tcp:/i.test(combined)) {
+      await sleep(700);
+      res = await this.run(args, timeoutMs);
+    }
+    return res;
+  }
+
+  async restartServer() {
+    if (!this.hasCustomRunner) {
+      await this.run(['kill-server'], 4000);
+      await sleep(450);
+      await this.run(['start-server'], 7000);
+      await sleep(500);
+    }
+    const devices = await this.listDevices();
+    let diagnostic = '';
+    if (devices.length === 0 && process.platform === 'win32' && !this.hasCustomRunner) {
+      diagnostic = await this.diagnoseUsbWindows();
+    }
+    return {
+      ok: true,
+      devices,
+      diagnostic,
+      message: devices.length
+        ? `ADB restarted · found ${devices.length} device(s)`
+        : diagnostic || 'ADB restarted · no devices detected yet',
+    };
+  }
+
   async checkStatus() {
     const res = await this.run(['version'], 3000);
     if (!res.ok) {
@@ -150,16 +190,17 @@ class AdbBridge {
     const r = await defaultRunner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], 3500);
     const out = (r.stdout || '').trim();
     if (!out) {
-      return 'No Samsung/Android USB device seen by Windows. Try another DATA USB cable or switch USB mode on the tablet notification bar to File Transfer (MTP).';
+      return 'No Samsung/Android USB device seen by Windows. Try another DATA USB cable or switch USB mode on the tablet notification bar to File Transfer (MTP) or PTP.';
     }
+    const first = out.split(/\r?\n/)[0];
     if (!/ADB/i.test(out)) {
-      return `Detected (${out.split(/\r?\n/)[0]}), but missing Samsung ADB USB Driver. Install from developer.samsung.com/android-usb-driver and enable USB Debugging on the tablet.`;
+      return `Detected (${first}), but missing Samsung ADB USB Driver. Install Samsung Android USB Driver and turn ON USB Debugging in Developer Options (or switch USB mode from MTP to PTP).`;
     }
-    return `USB device found (${out.split(/\r?\n/)[0]}). Tap "Allow USB debugging?" on the tablet screen.`;
+    return `USB device found (${first}). Check tablet screen & tap Allow USB debugging, or switch USB mode between MTP and PTP if ADB says no device.`;
   }
 
   async listDevices() {
-    const res = await this.run(['devices', '-l'], 5000);
+    const res = await this.runWithRecovery(['devices', '-l'], 6000);
     if (!res.ok) return [];
     return parseAdbDevices(res.stdout);
   }
@@ -176,9 +217,36 @@ class AdbBridge {
   }
 
   async setupUsbReverse(serial, port = 8420) {
-    const targetSerial = serial || (await this._pickSerial(true));
+    const devices = await this.listDevices();
+    let targetSerial = serial;
+    if (!targetSerial) {
+      const usbAuth = devices.find((d) => d.authorized && d.transport === 'usb');
+      const anyAuth = devices.find((d) => d.authorized);
+      const anyDev = usbAuth || anyAuth || devices[0];
+      targetSerial = anyDev ? anyDev.serial : '';
+    }
+    const chosen = devices.find((d) => d.serial === targetSerial);
+    if (!chosen && !this.hasCustomRunner) {
+      const diag = process.platform === 'win32' ? await this.diagnoseUsbWindows() : '';
+      return {
+        ok: false,
+        port,
+        message: diag || 'No ADB tablet detected. Check USB Debugging is ON, switch USB mode to PTP/MTP, or click Reset ADB.',
+      };
+    }
+    if (chosen && chosen.status === 'unauthorized') {
+      return {
+        ok: false,
+        port,
+        message: 'Tablet is UNAUTHORIZED — wake your tablet screen and tap "Allow USB debugging" (check Always allow).',
+      };
+    }
+    if (chosen && chosen.status === 'offline' && !this.hasCustomRunner) {
+      await this.run(['reconnect', 'offline'], 3000);
+      await sleep(500);
+    }
     const args = targetSerial ? ['-s', targetSerial, 'reverse', `tcp:${port}`, `tcp:${port}`] : ['reverse', `tcp:${port}`, `tcp:${port}`];
-    const res = await this.run(args, 5000);
+    const res = await this.runWithRecovery(args, 6000);
     return {
       ok: res.ok,
       port,
@@ -188,12 +256,12 @@ class AdbBridge {
 
   async getTabletIp(serial) {
     const prefix = serial ? ['-s', serial] : [];
-    const res = await this.run([...prefix, 'shell', 'ip', 'route'], 5000);
+    const res = await this.runWithRecovery([...prefix, 'shell', 'ip', 'route'], 5000);
     if (res.ok && res.stdout) {
       const m = res.stdout.match(/src\s+(\d{1,3}(?:\.\d{1,3}){3})/);
       if (m) return m[1];
     }
-    const res2 = await this.run([...prefix, 'shell', 'ip', '-f', 'inet', 'addr', 'show', 'wlan0'], 5000);
+    const res2 = await this.runWithRecovery([...prefix, 'shell', 'ip', '-f', 'inet', 'addr', 'show', 'wlan0'], 5000);
     if (res2.ok && res2.stdout) {
       const m2 = res2.stdout.match(/inet\s+(\d{1,3}(?:\.\d{1,3}){3})/);
       if (m2) return m2[1];
@@ -202,17 +270,27 @@ class AdbBridge {
   }
 
   async enableWifiAdb(serial, tcpPort = 5555) {
+    if (!this.hasCustomRunner) {
+      const devices = await this.listDevices();
+      if (!devices.length) {
+        return { ok: false, error: 'Connect tablet via USB cable first (with USB Debugging ON), then click Enable Wi-Fi ADB.' };
+      }
+      const chosen = serial ? devices.find((d) => d.serial === serial) : devices[0];
+      if (chosen && chosen.status === 'unauthorized') {
+        return { ok: false, error: 'Tablet is unauthorized — tap "Allow USB debugging" on your tablet screen first.' };
+      }
+    }
     const ip = await this.getTabletIp(serial);
     if (!ip) {
       return { ok: false, error: 'Could not detect tablet Wi-Fi IP. Ensure tablet Wi-Fi is on.' };
     }
     const prefix = serial ? ['-s', serial] : [];
-    const tcpRes = await this.run([...prefix, 'tcpip', String(tcpPort)], 6000);
+    const tcpRes = await this.runWithRecovery([...prefix, 'tcpip', String(tcpPort)], 6000);
     if (!tcpRes.ok) {
       return { ok: false, error: tcpRes.stderr || tcpRes.error || 'Failed to enable tcpip mode' };
     }
     await sleep(1200);
-    const connRes = await this.run(['connect', `${ip}:${tcpPort}`], 6000);
+    const connRes = await this.runWithRecovery(['connect', `${ip}:${tcpPort}`], 6000);
     const connected = connRes.ok && !/unable|failed|refused/i.test(connRes.stdout);
     return {
       ok: connected,
@@ -222,10 +300,21 @@ class AdbBridge {
   }
 
   async connectWifiAdb(ipOrHostPort) {
-    const target = String(ipOrHostPort || '').includes(':') ? ipOrHostPort : `${ipOrHostPort}:5555`;
-    const res = await this.run(['connect', target], 6000);
-    const ok = res.ok && !/unable|failed|refused/i.test(res.stdout);
-    return { ok, target, message: res.stdout || res.stderr || res.error };
+    const clean = String(ipOrHostPort || '').trim();
+    if (!clean) {
+      return { ok: false, target: '', message: 'Enter your tablet IP address first (e.g. 192.168.1.12).' };
+    }
+    const target = clean.includes(':') ? clean : `${clean}:5555`;
+    const res = await this.runWithRecovery(['connect', target], 6000);
+    const raw = res.stdout || res.stderr || res.error || '';
+    const ok = res.ok && !/unable|failed|refused|cannot connect/i.test(raw);
+    return {
+      ok,
+      target,
+      message: ok
+        ? raw
+        : `${raw || 'Connection refused'} — Note: Wi-Fi ADB requires plugging in USB once & clicking "Enable Wi-Fi ADB". (For normal Wi-Fi Stream Deck control, you do NOT need ADB — just open the Tablet Deck URL or scan the QR code!)`,
+    };
   }
 
   async isPackageInstalled(serial, packageName) {

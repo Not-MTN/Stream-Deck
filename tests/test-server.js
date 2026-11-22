@@ -424,6 +424,13 @@ async function runTests() {
       console.log('  [PASS] UDP LAN auto-discovery responder');
     }
 
+    const tunnelStatus = await requestJson(baseUrl, 'GET', '/api/network/tunnel');
+    assert.strictEqual(tunnelStatus.status, 200);
+    assert.strictEqual(tunnelStatus.body.active, false);
+    const tunnelStop = await requestJson(baseUrl, 'POST', '/api/network/tunnel/stop', {});
+    assert.strictEqual(tunnelStop.status, 200);
+    assert.strictEqual(tunnelStop.body.ok, true);
+
     // ADB USB + Wi-Fi Remote Launch tests
     const adbStat = await requestJson(baseUrl, 'GET', '/api/adb/status');
     assert.strictEqual(adbStat.status, 200);
@@ -446,7 +453,22 @@ async function runTests() {
     assert.ok(!JSON.stringify(adbLaunch.body).includes('4321'), 'PIN must never be echoed in response');
     assert.ok(adbCalls.some((c) => c.join(' ').includes('input text 4321')), 'ADB should send unlock PIN');
     assert.ok(adbCalls.some((c) => c.join(' ').includes('com.streamdeck.tab/.MainActivity')), 'ADB should launch Android app');
-    console.log('  [PASS] ADB USB reverse, Wi-Fi ADB enable, and Wake/Unlock/Launch flow');
+    const adbRestart = await requestJson(baseUrl, 'POST', '/api/adb/restart', {});
+    assert.strictEqual(adbRestart.status, 200);
+    assert.strictEqual(adbRestart.body.ok, true);
+    assert.strictEqual(adbRestart.body.devices.length, 1);
+
+    const unauthAdb = new AdbBridge(async (_bin, args) => {
+      if (args[0] === 'devices') {
+        return { ok: true, stdout: 'List of devices attached\nTABUNAUTH unauthorized usb:1-2 model:SM_T813\n', stderr: '' };
+      }
+      return { ok: true, stdout: '', stderr: '' };
+    });
+    const unauthRev = await unauthAdb.setupUsbReverse('TABUNAUTH', 8420);
+    assert.strictEqual(unauthRev.ok, false);
+    assert.ok(unauthRev.message.includes('UNAUTHORIZED'), 'Should explain unauthorized tablet');
+
+    console.log('  [PASS] ADB USB reverse, Wi-Fi ADB enable, ADB restart/unauthorized, and Wake/Unlock/Launch flow');
 
     // PIN security check
     const curDeck = (await requestJson(baseUrl, 'GET', '/api/deck?editor=1')).body;

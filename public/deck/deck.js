@@ -40,6 +40,18 @@
     state.deviceId = savedDid;
   } catch (e) {}
 
+  var urlPin = '';
+  try {
+    var qs = String(window.location.search || '');
+    var pm = qs.match(/[?&]pin=([^&]+)/);
+    if (pm && pm[1]) {
+      urlPin = decodeURIComponent(pm[1]);
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', window.location.pathname || '/');
+      }
+    }
+  } catch (e) {}
+
   var elTopBar = document.getElementById('top-bar');
   var elConnDot = document.getElementById('conn-dot');
   var elConnLabel = document.getElementById('conn-label');
@@ -1204,7 +1216,13 @@
           try { window.localStorage.setItem('deck_token', msg.token); } catch (e) {}
         }
         if (msg.authenticated === false && msg.pinRequired) {
-          elPinOverlay.style.display = 'flex';
+          if (urlPin) {
+            var pTry = urlPin;
+            urlPin = '';
+            ws.send(JSON.stringify({ type: 'auth', pin: pTry }));
+          } else {
+            elPinOverlay.style.display = 'flex';
+          }
         } else {
           elPinOverlay.style.display = 'none';
         }
