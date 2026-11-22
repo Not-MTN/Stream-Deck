@@ -1838,7 +1838,7 @@
 
     $('btn-qr-deck').onclick = () => { qrMode = 'deck'; renderPairQr(); };
     $('btn-qr-download').onclick = () => { qrMode = 'download'; renderPairQr(); };
-    $('pair-port').textContent = net.port || 8420;
+    if ($('pair-port')) $('pair-port').textContent = net.port || 8420;
     $('lan-urls').innerHTML = urls
       .map(
         (u, idx) => `<div class="lan-pill${idx === 0 ? ' is-active' : ''}" data-idx="${idx}" style="cursor:pointer;"><span><strong>${escapeHtml(u.interface)}:</strong> ${escapeHtml(u.url)}</span><button class="btn-mini" type="button" data-copy="${escapeHtml(u.url)}">Copy</button></div>`
@@ -1858,6 +1858,50 @@
       };
     });
     renderPairQr();
+
+    const syncTunnelBox = (t) => {
+      const box = $('tunnel-status-box');
+      const btn = $('btn-tunnel-toggle');
+      if (!box || !btn) return;
+      if (t && t.active && t.url) {
+        btn.textContent = 'Stop Cloud Tunnel';
+        box.style.display = 'block';
+        box.innerHTML =
+          `<strong style="color:#c4b5fd;">Cloud / 4G Tunnel Active (${escapeHtml(t.provider || 'HTTPS')}):</strong><br>` +
+          `<code>${escapeHtml(t.url)}</code>` +
+          (t.pin ? ` · <strong>PIN:</strong> <code>${escapeHtml(t.pin)}</code>` : '') +
+          `<div class="muted" style="margin-top:4px;">Scan the QR on the left from ANY network (4G, Irancell, different Wi-Fi) — bypasses router &amp; firewall!</div>`;
+        if (t.qrSvg) $('qr-container').innerHTML = t.qrSvg;
+      } else {
+        btn.textContent = 'Cloud / 4G Tunnel';
+        box.style.display = 'none';
+      }
+    };
+    api('GET', '/api/network/tunnel').then(syncTunnelBox).catch(() => {});
+    if ($('btn-tunnel-toggle')) {
+      $('btn-tunnel-toggle').onclick = async () => {
+        const box = $('tunnel-status-box');
+        const btn = $('btn-tunnel-toggle');
+        const cur = await api('GET', '/api/network/tunnel');
+        if (cur && cur.active) {
+          await api('POST', '/api/network/tunnel/stop', {});
+          syncTunnelBox({ active: false });
+          renderPairQr();
+          return;
+        }
+        btn.textContent = 'Starting Tunnel...';
+        box.style.display = 'block';
+        box.innerHTML = 'Opening secure HTTPS tunnel (bypasses router &amp; firewall)...';
+        const res = await api('POST', '/api/network/tunnel/start', {});
+        if (res && res.ok && res.url) {
+          syncTunnelBox(res);
+          await loadDeck();
+        } else {
+          btn.textContent = 'Cloud / 4G Tunnel';
+          box.innerHTML = `<strong>Tunnel failed:</strong> ${escapeHtml((res && res.error) || 'Check PC internet connection or use PC Mobile Hotspot.')}`;
+        }
+      };
+    }
 
     $('net-diag-box').style.display = 'none';
     $('btn-net-diag').onclick = async () => {

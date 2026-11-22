@@ -424,6 +424,13 @@ async function runTests() {
       console.log('  [PASS] UDP LAN auto-discovery responder');
     }
 
+    const tunnelStatus = await requestJson(baseUrl, 'GET', '/api/network/tunnel');
+    assert.strictEqual(tunnelStatus.status, 200);
+    assert.strictEqual(tunnelStatus.body.active, false);
+    const tunnelStop = await requestJson(baseUrl, 'POST', '/api/network/tunnel/stop', {});
+    assert.strictEqual(tunnelStop.status, 200);
+    assert.strictEqual(tunnelStop.body.ok, true);
+
     // ADB USB + Wi-Fi Remote Launch tests
     const adbStat = await requestJson(baseUrl, 'GET', '/api/adb/status');
     assert.strictEqual(adbStat.status, 200);

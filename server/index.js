@@ -16,6 +16,7 @@ const { DeckStore } = require('./store');
 const { ActionExecutor } = require('./executor');
 const { AdbBridge, findApkFile } = require('./adb-bridge');
 const { DiscoveryResponder } = require('./discovery');
+const { TunnelManager } = require('./tunnel');
 
 const PORT = parseInt(process.env.PORT, 10) || 8420;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -37,6 +38,7 @@ function createApp(opts = {}) {
   const obs = new OBSClient();
   const adb = opts.adb || new AdbBridge();
   const discovery = opts.enableDiscovery === false ? null : new DiscoveryResponder({ httpPort: PORT });
+  const tunnel = new TunnelManager();
   const wss = new SimpleWSServer();
   const validTokens = new Set();
 
@@ -747,6 +749,42 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           return sendJson(res, 200, { ok: Boolean(r && r.ok), message: r && r.ok ? 'Firewall rules updated for Private & Public Wi-Fi!' : (r && r.error) || 'Cancelled' });
         }
 
+        if (req.method === 'GET' && pathname === '/api/network/tunnel') {
+          const st = tunnel.getStatus();
+          return sendJson(res, 200, {
+            ok: true,
+            ...st,
+            pin: (store.deck.settings && store.deck.settings.pin) || '',
+            qrSvg: st.url ? generateQRSvg(st.url, { margin: 2, dark: '#0f172a', light: '#ffffff' }) : '',
+          });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/network/tunnel/start') {
+          const addr = server.address();
+          const activePort = (addr && addr.port) || PORT;
+          let autoPinGenerated = false;
+          if (!store.deck.settings.pin) {
+            store.deck.settings.pin = String(1000 + Math.floor(Math.random() * 9000));
+            store.save();
+            autoPinGenerated = true;
+          }
+          const resTunnel = await tunnel.start(activePort);
+          const qrSvg = resTunnel.url
+            ? generateQRSvg(resTunnel.url, { margin: 2, dark: '#0f172a', light: '#ffffff' })
+            : '';
+          return sendJson(res, 200, {
+            ...resTunnel,
+            pin: store.deck.settings.pin,
+            autoPinGenerated,
+            qrSvg,
+          });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/network/tunnel/stop') {
+          tunnel.stop();
+          return sendJson(res, 200, { ok: true, ...tunnel.getStatus() });
+        }
+
         if (req.method === 'GET' && pathname === '/api/live-fetch') {
           const targetUrl = urlObj.searchParams.get('url') || '';
           const jsonPath = urlObj.searchParams.get('path') || '';
@@ -1050,6 +1088,7 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
     clearInterval(autoSwitchTimer);
     clearInterval(scheduleTimer);
     if (discovery) discovery.stop();
+    tunnel.stop();
     obs.disconnect();
     wss.closeAll();
     bridge.shutdown();
