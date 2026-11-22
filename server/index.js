@@ -693,16 +693,49 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           const lanAddresses = getLanAddresses(activePort);
           let firewallOk = true;
           let firewallDetail = 'Non-Windows host';
+          let networkCategory = 'Private';
+          let nodeBlocked = false;
           if (process.platform === 'win32') {
             const fw = await bridge.runShell('netsh advfirewall firewall show rule name="Wi-Fi Stream Deck (TCP 8420)"', 'cmd');
-            firewallOk = Boolean(fw && fw.ok && /8420/.test(fw.stdout || ''));
-            firewallDetail = firewallOk ? 'TCP 8420 rule present' : 'Firewall rule missing — run open-firewall.bat';
+            const portRuleOk = Boolean(fw && fw.ok && /8420/.test(fw.stdout || ''));
+            const psCheck = await bridge.runShell(
+              '$blk = @(Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue | Where-Object { ($_ | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue).Program -like "*node.exe" }); ' +
+              '$prof = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Select-Object -ExpandProperty NetworkCategory); ' +
+              'Write-Output ("BLK=" + $blk.Count + "|PROF=" + ($prof -join ","))',
+              'powershell'
+            );
+            const psOut = (psCheck && psCheck.stdout) || '';
+            const blkMatch = psOut.match(/BLK=(\d+)/);
+            nodeBlocked = blkMatch ? parseInt(blkMatch[1], 10) > 0 : false;
+            const profMatch = psOut.match(/PROF=([^\r\n]+)/);
+            if (profMatch && profMatch[1]) networkCategory = profMatch[1].trim();
+            firewallOk = portRuleOk && !nodeBlocked;
+            if (nodeBlocked) {
+              firewallDetail = 'Windows Firewall is BLOCKING node.exe — click 1-Click Fix Firewall!';
+            } else if (!portRuleOk) {
+              firewallDetail = 'Firewall rule for TCP 8420 missing — click 1-Click Fix Firewall!';
+            } else {
+              firewallDetail = `Firewall open (TCP 8420 + UDP 8421 · Wi-Fi profile: ${networkCategory})`;
+            }
           }
           const tips = [];
-          if (!firewallOk) tips.push('Run open-firewall.bat as Administrator.');
+          if (!firewallOk) tips.push('Click "1-Click Fix Firewall" (or run open-firewall.bat as Administrator).');
+          if (/Public/i.test(networkCategory)) {
+            tips.push('Your Windows Wi-Fi is set to "Public" — switching it to Private or running 1-Click Fix Firewall helps prevent Windows from blocking your tablet.');
+          }
           if (lanAddresses.length > 1) tips.push('Multiple network adapters detected — try every URL listed above on your phone/tablet.');
-          tips.push('Ensure your phone/tablet is on the exact same Wi-Fi (not cellular/mobile data) and router AP/Client Isolation is OFF.');
-          return sendJson(res, 200, { ok: true, port: activePort, lanAddresses, firewallOk, firewallDetail, tips });
+          tips.push('Router blocking Wi-Fi (AP Isolation on Irancell/ISP modems)? Turn on Windows Mobile Hotspot or tablet USB Tethering — the app auto-connects with zero router config!');
+          return sendJson(res, 200, {
+            ok: true,
+            port: activePort,
+            lanAddresses,
+            firewallOk,
+            nodeBlocked,
+            networkCategory,
+            firewallDetail,
+            hotspotUrl: `http://192.168.137.1:${activePort}`,
+            tips,
+          });
         }
 
         if (req.method === 'POST' && pathname === '/api/network/fix-firewall') {
@@ -711,7 +744,7 @@ function readJsonBody(req, maxBytes = 4 * 1024 * 1024) {
           }
           const batPath = path.resolve(__dirname, '..', 'open-firewall.bat');
           const r = await bridge.runShell(`Start-Process -Wait -FilePath '${batPath}' -ArgumentList '--nopause' -Verb RunAs`, 'powershell');
-          return sendJson(res, 200, { ok: Boolean(r && r.ok), message: r && r.ok ? 'Firewall rules updated!' : (r && r.error) || 'Cancelled' });
+          return sendJson(res, 200, { ok: Boolean(r && r.ok), message: r && r.ok ? 'Firewall rules updated for Private & Public Wi-Fi!' : (r && r.error) || 'Cancelled' });
         }
 
         if (req.method === 'GET' && pathname === '/api/live-fetch') {

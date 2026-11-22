@@ -28,6 +28,7 @@ namespace StreamDeckManager
         private TextBox txtLog;
         private Button btnLaunchTablet;
         private Button btnOpenEditor;
+        private bool diagCheckedOnce = false;
         private readonly string repoRoot;
         private readonly string dataDir;
         private readonly string pinFile;
@@ -245,6 +246,41 @@ namespace StreamDeckManager
                 await RefreshDevicesAsync();
             };
             Controls.Add(btnConnIp);
+
+            var btnFixFw = new Button
+            {
+                Text = "Fix Wi-Fi Firewall",
+                Location = new Point(18, 218),
+                Size = new Size(106, 28),
+                BackColor = Color.FromArgb(180, 83, 9),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat
+            };
+            btnFixFw.FlatAppearance.BorderSize = 0;
+            btnFixFw.Click += async (s, e) =>
+            {
+                AppendLog("Opening Windows Firewall (TCP 8420, UDP 8421, Node.exe)...");
+                await PostAdb("/api/network/fix-firewall", "{}");
+            };
+            Controls.Add(btnFixFw);
+
+            var btnHotspot = new Button
+            {
+                Text = "Hotspot",
+                Location = new Point(128, 218),
+                Size = new Size(76, 28),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.FromArgb(167, 243, 208),
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat
+            };
+            btnHotspot.Click += (s, e) =>
+            {
+                AppendLog("Tip: Turn on Windows Mobile Hotspot & connect your tablet to it (192.168.137.1:8420) to bypass strict routers!");
+                try { Process.Start(new ProcessStartInfo("ms-settings:network-mobilehotspot") { UseShellExecute = true }); } catch { }
+            };
+            Controls.Add(btnHotspot);
 
             var btnInstallApk = new Button
             {
@@ -601,6 +637,25 @@ namespace StreamDeckManager
                         }
                     }
                     catch { }
+
+                    if (!diagCheckedOnce)
+                    {
+                        diagCheckedOnce = true;
+                        try
+                        {
+                            string diagJson = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/network/diagnose");
+                            string fwDetail = ExtractJsonField(diagJson, "firewallDetail");
+                            if (!string.IsNullOrEmpty(fwDetail))
+                            {
+                                AppendLog("Wi-Fi Check: " + fwDetail);
+                            }
+                            if (diagJson.Contains("\"firewallOk\":false"))
+                            {
+                                AppendLog("TIP: Click 'Fix Wi-Fi Firewall' button above so your phone/tablet can connect over Wi-Fi!");
+                            }
+                        }
+                        catch { }
+                    }
 
                     string prevSerial = SelectedSerial();
                     string json = await wc.DownloadStringTaskAsync("http://127.0.0.1:" + Port + "/api/adb/status");

@@ -1826,7 +1826,8 @@
         : (cur.qrSvg || net.qrSvg || '');
       $('btn-qr-deck').classList.toggle('btn-primary', qrMode === 'deck');
       $('btn-qr-download').classList.toggle('btn-primary', qrMode === 'download');
-      const shortIp = cur.ip && cur.ip.includes('.') ? '.' + cur.ip.split('.').pop() : '';
+      const curIp = cur.address || cur.ip || '';
+      const shortIp = curIp && curIp.includes('.') ? curIp.split('.').pop() : '';
       $('pair-quick-code').innerHTML =
         `<strong>PC:</strong> ${escapeHtml(net.hostname || 'PC')} · <strong>URL:</strong> <code>${escapeHtml(cur.url)}</code>` +
         (shortIp ? ` · <strong>App Quick-Code:</strong> <code>${escapeHtml(shortIp)}</code>` : '');
