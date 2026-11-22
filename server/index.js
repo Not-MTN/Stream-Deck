@@ -396,7 +396,7 @@ function createApp(opts = {}) {
 function downloadHttpsToFile(urlStr, destPath, redirectsLeft = 6) {
   return new Promise((resolve, reject) => {
     const mod = urlStr.startsWith('https:') ? https : http;
-    const req = mod.get(urlStr, { headers: { 'User-Agent': 'TabStreamDeck-PC/1.1.0' } }, (res) => {
+    const req = mod.get(urlStr, { headers: { 'User-Agent': 'TabStreamDeck-PC/1.2.0' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
         if (redirectsLeft <= 0) return reject(new Error('Too many redirects'));

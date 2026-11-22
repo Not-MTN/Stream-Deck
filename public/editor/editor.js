@@ -2054,7 +2054,7 @@
   };
 
   $('btn-apk-fetch').onclick = async () => {
-    $('adb-result-box').innerHTML = '<strong>Downloading...</strong> Fetching TabStreamDeck.apk (v1.1.0) from GitHub Releases to your PC...';
+    $('adb-result-box').innerHTML = '<strong>Downloading...</strong> Fetching TabStreamDeck.apk (v1.2.0) from GitHub Releases to your PC...';
     const res = await api('POST', '/api/apk/fetch-release', {});
     $('adb-result-box').innerHTML = `<strong>${res.ok ? 'APK Ready on PC!' : 'Download Error'}:</strong> ${escapeHtml(res.message || res.error || '')} ${res.ok ? 'Click "Push & Install APK via USB" or open /download on the tablet.' : ''}`;
   };

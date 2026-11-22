@@ -4,10 +4,10 @@ Turn your older tablet (such as a **Samsung Galaxy Tab S2**) into a fast, zero-b
 
 ---
 
-## Download Tagged Releases (`v1.1.0`)
+## Download Tagged Releases (`v1.2.0`)
 Download ready-to-run builds from **[GitHub Releases](https://github.com/Not-MTN/Stream-Deck/releases)**:
-- **Windows PC (`v1.1.0`):** Download **`StreamDeck-Windows.zip`** (or standalone **`StreamDeckManager.exe`**), extract it, install Node.js v18+, and double-click `windows-app\StreamDeckManager.exe` or `start-windows.bat`.
-- **Android Tab S2 (`v1.1.0`, Android 5.0+):** Download **`TabStreamDeck.apk`**, place it in `downloads\TabStreamDeck.apk` on your PC, and either click **Install APK to Tablet (USB)** inside the PC Editor or open `http://<PC-IP>:8420/download` on the tablet to install over local HTTP without SSL errors.
+- **Windows PC (`v1.2.0`):** Download **`StreamDeck-Windows.zip`** (or standalone **`StreamDeckManager.exe`**), extract it, install Node.js v18+, and double-click `windows-app\StreamDeckManager.exe` or `start-windows.bat`.
+- **Android Tab S2 (`v1.2.0`, Android 5.0+):** Download **`TabStreamDeck.apk`**, place it in `downloads\TabStreamDeck.apk` on your PC, and either click **Install APK to Tablet (USB)** inside the PC Editor or open `http://<PC-IP>:8420/download` on the tablet to install over local HTTP without SSL errors.
 
 ---
 
